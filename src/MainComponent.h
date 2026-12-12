@@ -229,6 +229,13 @@ private:
 
     bool hasAnySamplesLoaded() const;
     void showSettingsMenu();
+    // Re-fit the top-level window to the current display after an HDMI/panel
+    // resolution change that the window manager did not propagate (recovers the
+    // native title bar with CPU status + window buttons and the OS top panel).
+    void refitWindowToScreen();
+    void insetWindow();
+    void toggleFullscreen();
+    void applyFullscreen (bool on);
 
     // ===== UI theme (Dark / Terminal Green) =====
     void applyUiTheme (UiTheme theme);
@@ -608,6 +615,15 @@ private:
     FftVisualizerView fftVisualizer;
     juce::TextButton  vizToggleButton { "VIZ" };
     bool              vizMode = false;
+
+    // True when the "Fullscreen (hide OS bar)" display mode is active. On Linux
+    // this is driven by an X11 _NET_WM_STATE_FULLSCREEN request (JUCE's
+    // setFullScreen only maximises a native-titlebar window there).
+    bool              fullscreenActive_ = false;
+
+    // Floating button shown only while fullscreen is active, so there is always
+    // an obvious tap target to leave fullscreen when the OS bars are hidden.
+    juce::TextButton  exitFullscreenButton { "EXIT FULLSCREEN" };
 
     //==============================================================================
     // Sine wave generation

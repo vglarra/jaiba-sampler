@@ -30,6 +30,8 @@ target_sources(JaibaSampler
         src/Sequencer.h
         src/SequencerGrid.h
         src/SequencerEngine.h
+        src/X11Fullscreen.cpp
+        src/X11Fullscreen.h
 )
 
 # Link required JUCE modules
@@ -57,6 +59,13 @@ target_compile_definitions(JaibaSampler
 # Add Windows-specific libraries HERE (after JUCE modules)
 if (WIN32)
     target_link_libraries(JaibaSampler PRIVATE vfw32.lib)
+endif()
+
+# Linux: link X11 so the app can send a real _NET_WM_STATE_FULLSCREEN request
+# (JUCE's setFullScreen only maximises a native-titlebar window on Linux).
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(X11 REQUIRED)
+    target_link_libraries(JaibaSampler PRIVATE X11::X11)
 endif()
 
 # Generate JUCE header

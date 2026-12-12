@@ -14,6 +14,8 @@
 #include <vfw.h>  // Add this for GetOpenFileNamePreviewA
 #endif
 
+#include "X11Fullscreen.h"
+
 
 //==============================================================================
 static juce::String themeName (UiTheme t)
@@ -345,6 +347,16 @@ MainComponent::MainComponent()
       testToneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
       addAndMakeVisible(testToneButton);
       testToneButton.addListener(this);
+
+    // "EXIT FULLSCREEN" floating button — only visible while in fullscreen, so
+    // there is always an obvious tap target to leave it when the OS bars are
+    // hidden. Styled to stand out (accent blue) from the other top-bar buttons.
+    exitFullscreenButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF1F6FEB));
+    exitFullscreenButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFFFFFFF));
+    exitFullscreenButton.setAlwaysOnTop (true);
+    addAndMakeVisible (exitFullscreenButton);
+    exitFullscreenButton.addListener (this);
+    exitFullscreenButton.setVisible (false);
 
     // Master volume knob — use compact LookAndFeel so knob circle fills its bounding box
     masterVolumeKnob.setLookAndFeel(&compactKnobLaf);
@@ -1180,6 +1192,12 @@ void MainComponent::resized()
         rightSide.removeFromLeft (8);
         testToneButton.setBounds    (rightSide.removeFromLeft (88).withSizeKeepingCentre (88, 46));
 
+        // "EXIT FULLSCREEN" — centred in the top bar's free middle space, shown
+        // only while fullscreen is active.
+        const int exitW = juce::jmax (0, juce::jmin (200, topBar.getWidth()));
+        exitFullscreenButton.setBounds (topBar.withSizeKeepingCentre (exitW, 46));
+        exitFullscreenButton.setVisible (fullscreenActive_);
+
         // The device / MIDI / CPU status is written into the native window
         // title bar, and the app name already shows there, so the in-window
         // title and status labels are all hidden.
@@ -1316,6 +1334,10 @@ void MainComponent::buttonClicked(juce::Button* button)
     else if (button == &testToneButton)
     {
         toggleSineWave();
+    }
+    else if (button == &exitFullscreenButton)
+    {
+        applyFullscreen (false);
     }
     else if (button == &sampleCard.getAddButton())
     {
@@ -3655,6 +3677,14 @@ void MainComponent::showSettingsMenu()
     themeMenu.addItem (23, "Terminal Cyan",   true, uiTheme == UiTheme::Cyan);
     themeMenu.addItem (24, "Terminal White",  true, uiTheme == UiTheme::White);
 
+    const bool fullscreenOn = fullscreenActive_;
+
+    juce::PopupMenu displayMenu;
+    displayMenu.addItem (30, "Re-fit to screen");
+    displayMenu.addItem (31, "Windowed (show OS bar)");
+    displayMenu.addSeparator();
+    displayMenu.addItem (32, "Fullscreen (hide OS bar)", true, fullscreenOn);
+
     juce::PopupMenu menu;
     menu.addItem(1, "Audio Settings");
     menu.addItem(2, "MIDI Settings");
@@ -3662,6 +3692,8 @@ void MainComponent::showSettingsMenu()
     menu.addSubMenu("Buffer Size", bufferMenu);
     menu.addSeparator();
     menu.addSubMenu("Theme", themeMenu);
+    menu.addSeparator();
+    menu.addSubMenu("Display", displayMenu);
 
     menu.showMenuAsync(juce::PopupMenu::Options()
                        .withTargetComponent(&menuButton)
@@ -3679,6 +3711,18 @@ void MainComponent::showSettingsMenu()
                            else if (result >= 20 && result <= 24)
                            {
                                applyUiTheme ((UiTheme) (result - 20));
+                           }
+                           else if (result == 30)
+                           {
+                               refitWindowToScreen();
+                           }
+                           else if (result == 31)
+                           {
+                               insetWindow();
+                           }
+                           else if (result == 32)
+                           {
+                               toggleFullscreen();
                            }
                            else if (result >= 10 && result <= 13)
                            {
@@ -3701,6 +3745,81 @@ void MainComponent::showSettingsMenu()
                                }
                            }
                        });
+}
+
+//==============================================================================
+// Window / display re-fit — recovers the native title bar (CPU status + window
+// buttons) and the OS top panel after an HDMI resolution change that the window
+// manager did not propagate to the app's cached bounds.
+void MainComponent::applyFullscreen (bool on)
+{
+#if JUCE_LINUX
+    fullscreenActive_ = on;
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+        jaibaSetX11Fullscreen (window->getPeer()->getNativeHandle(), on);
+#else
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+    {
+        window->setFullScreen (on);
+        fullscreenActive_ = window->isFullScreen();
+    }
+#endif
+
+    // Show/hide the floating exit button immediately; resized() re-positions it.
+    exitFullscreenButton.setVisible (fullscreenActive_);
+    if (fullscreenActive_)
+        exitFullscreenButton.toFront (false);
+}
+
+void MainComponent::refitWindowToScreen()
+{
+    if (fullscreenActive_)
+        applyFullscreen (false);
+
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+    {
+        auto& displays = juce::Desktop::getInstance().getDisplays();
+        auto* display = displays.getDisplayForRect (window->getScreenBounds());
+        if (display == nullptr)
+            display = displays.getPrimaryDisplay();
+
+        if (display != nullptr)
+        {
+            const auto area = display->userArea;
+            window->setBounds (area.getX(), area.getY(),
+                               area.getWidth(), area.getHeight());
+        }
+    }
+}
+
+void MainComponent::insetWindow()
+{
+    if (fullscreenActive_)
+        applyFullscreen (false);
+
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+    {
+        auto& displays = juce::Desktop::getInstance().getDisplays();
+        auto* display = displays.getDisplayForRect (window->getScreenBounds());
+        if (display == nullptr)
+            display = displays.getPrimaryDisplay();
+
+        if (display != nullptr)
+        {
+            const auto area = display->userArea;
+            // Leave a margin so the OS top panel and the native title bar
+            // (CPU status + window buttons) both stay visible.
+            constexpr int margin = 24;
+            const int w = juce::jmax (320, area.getWidth()  - margin * 2);
+            const int h = juce::jmax (240, area.getHeight() - margin * 2);
+            window->setBounds (area.getX() + margin, area.getY() + margin, w, h);
+        }
+    }
+}
+
+void MainComponent::toggleFullscreen()
+{
+    applyFullscreen (! fullscreenActive_);
 }
 
 void MainComponent::scanCurrentFolderForAudioFiles()
