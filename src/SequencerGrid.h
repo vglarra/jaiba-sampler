@@ -59,7 +59,7 @@ public:
     static constexpr int kMinRowH     = 13;
     static constexpr int kTouchRowH   = 26;   // minimum touch-friendly track height
     static constexpr int kRulerH   = 16;
-    static constexpr int kHeaderW  = 184;
+    static constexpr int kHeaderW  = 202;
     static constexpr int kStepW    = 26;
     static constexpr int kToolbarH = 40;   // per row; there are two (touch sized, +20%)
 
@@ -67,6 +67,7 @@ public:
     static constexpr int kNumW   = 22;
     static constexpr int kVolW   = 36;
     static constexpr int kPanW   = 34;
+    static constexpr int kSoloW  = 18;
     static constexpr int kMuteW  = 18;
 
     //==========================================================================
@@ -1447,7 +1448,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                        ? juce::String{}
                        : juce::File (pads[r].sampleFilePath).getFileName();
 
-        const int nameW = w - kNumW - kVolW - kPanW - kMuteW;
+        const int nameW = w - kNumW - kVolW - kPanW - kSoloW - kMuteW;
 
         // A detached track owns its sound, so show it as no longer tied to a pad.
         const bool detached = captured && ! tr.sound.linked;
@@ -1466,7 +1467,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                     juce::Justification::centredLeft, true);
 
         // Volume (drag to adjust)
-        const int volX = w - kVolW - kPanW - kMuteW;
+        const int volX = w - kVolW - kPanW - kSoloW - kMuteW;
         g.setColour (juce::Colour (0xFF2E2E2E));
         g.fillRect (volX + 1, y + 2, kVolW - 4, rowH - 4);
         g.setColour (tr.volume >= 0.999f ? juce::Colour (0xFF8A8A8A) : juce::Colour (0xFF00CF7F));
@@ -1476,7 +1477,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                     juce::Justification::centred, false);
 
         // Pan (drag up/down to adjust; double-click to centre)
-        const int panX = w - kPanW - kMuteW;
+        const int panX = w - kPanW - kSoloW - kMuteW;
         g.setColour (juce::Colour (0xFF2E2E2E));
         g.fillRect (panX + 1, y + 2, kPanW - 4, rowH - 4);
         g.setColour (tr.pan == 0.0f ? juce::Colour (0xFF8A8A8A)
@@ -1490,6 +1491,15 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
             g.drawText (panLabel, juce::Rectangle<int> (panX, y, kPanW, rowH),
                         juce::Justification::centred, false);
         }
+
+        // Solo
+        const int soloX = w - kSoloW - kMuteW;
+        g.setColour (tr.solo ? juce::Colour (0xFFD8B020) : juce::Colour (0xFF303030));
+        g.fillRect (soloX + 1, y + 2, kSoloW - 3, rowH - 4);
+        g.setColour (tr.solo ? juce::Colour (0xFF111111) : juce::Colour (0xFFDDDDDD));
+        g.setFont (nameFont);
+        g.drawText ("S", juce::Rectangle<int> (soloX, y, kSoloW, rowH),
+                    juce::Justification::centred, false);
 
         // Mute
         const int muteX = w - kMuteW;
@@ -1513,8 +1523,9 @@ inline void SeqControlPanel::HeaderCanvas::mouseDown (const juce::MouseEvent& e)
     if (row < 0) return;
 
     const int w = getWidth();
-    const int volX  = w - kVolW - kPanW - kMuteW;
-    const int panX  = w - kPanW - kMuteW;
+    const int volX  = w - kVolW - kPanW - kSoloW - kMuteW;
+    const int panX  = w - kPanW - kSoloW - kMuteW;
+    const int soloX = w - kSoloW - kMuteW;
     const int muteX = w - kMuteW;
 
     // Right-click anywhere on the row: detach, re-link, update, load, clear.
@@ -1527,6 +1538,14 @@ inline void SeqControlPanel::HeaderCanvas::mouseDown (const juce::MouseEvent& e)
     if (e.x >= muteX)
     {
         pattern->tracks[row].mute = ! pattern->tracks[row].mute;
+        repaint();
+        if (onEdited) onEdited();
+        return;
+    }
+
+    if (e.x >= soloX)
+    {
+        pattern->tracks[row].solo = ! pattern->tracks[row].solo;
         repaint();
         if (onEdited) onEdited();
         return;
@@ -1563,9 +1582,11 @@ inline void SeqControlPanel::HeaderCanvas::mouseMove (const juce::MouseEvent& e)
 
     if (e.x >= w - kMuteW)
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    else if (e.x >= w - kMuteW - kPanW)
+    else if (e.x >= w - kMuteW - kSoloW)
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    else if (e.x >= w - kMuteW - kSoloW - kPanW)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    else if (e.x >= w - kMuteW - kPanW - kVolW)
+    else if (e.x >= w - kMuteW - kSoloW - kPanW - kVolW)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -1619,12 +1640,13 @@ inline void SeqControlPanel::HeaderCanvas::mouseDoubleClick (const juce::MouseEv
     const int row = rowAt (e.y);
     if (row < 0) return;
 
-    const int volX = getWidth() - kVolW - kPanW - kMuteW;
-    const int panX = getWidth() - kPanW - kMuteW;
+    const int volX  = getWidth() - kVolW - kPanW - kSoloW - kMuteW;
+    const int panX  = getWidth() - kPanW - kSoloW - kMuteW;
+    const int soloX = getWidth() - kSoloW - kMuteW;
 
-    if (e.x >= panX)
+    if (e.x >= panX && e.x < soloX)
         pattern->tracks[row].pan = 0.0f;
-    else if (e.x >= volX)
+    else if (e.x >= volX && e.x < panX)
         pattern->tracks[row].volume = 1.0f;
     else
         return;

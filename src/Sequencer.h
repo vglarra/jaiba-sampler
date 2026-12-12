@@ -286,6 +286,7 @@ struct SeqTrack
     float volume = 1.0f;   // mixer fader — always live, layered over the captured sound
     float pan    = 0.0f;   // stereo balance: -1 (left) .. +1 (right), 0 = centre
     bool  mute   = false;
+    bool  solo   = false;
     SeqSound    sound;
     std::vector<SeqHit> hits;
 
@@ -295,6 +296,7 @@ struct SeqTrack
         el.setAttribute ("volume", (double) volume);
         el.setAttribute ("pan",    (double) pan);
         el.setAttribute ("mute",   mute ? 1 : 0);
+        el.setAttribute ("solo",   solo ? 1 : 0);
 
         if (sound.hasSound)
         {
@@ -315,6 +317,7 @@ struct SeqTrack
         volume = (float) el.getDoubleAttribute ("volume", 1.0);
         pan    = (float) el.getDoubleAttribute ("pan", 0.0);
         mute   = el.getIntAttribute ("mute", 0) != 0;
+        solo   = el.getIntAttribute ("solo", 0) != 0;
         hits.clear();
         sound = SeqSound{};
 
@@ -502,7 +505,7 @@ struct SeqPattern
 
             // Skip untouched tracks so the kit file stays small.
             if (! t.sound.hasSound && t.hits.empty()
-                && t.volume == 1.0f && t.pan == 0.0f && ! t.mute)
+                && t.volume == 1.0f && t.pan == 0.0f && ! t.mute && ! t.solo)
                 continue;
 
             auto* te = el.createNewChildElement ("Track");

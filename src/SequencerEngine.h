@@ -654,13 +654,20 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
         }
     }
 
+    // Solo: while any track is soloed, only soloed tracks sound during playback
+    // (auditions are unaffected — they still preview whatever step is touched).
+    bool anySolo = false;
+    for (int t = 0; t < SeqPattern::kTracks && ! anySolo; ++t)
+        if (snap->tracks[(size_t) t].solo)
+            anySolo = true;
+
     // Collect this block's hits, wrapping at the pattern end if it crosses.
     auto emitRange = [&] (double from, double to, double virtualBase)
     {
         for (int t = 0; t < SeqPattern::kTracks; ++t)
         {
             const auto& tr = snap->tracks[(size_t) t];
-            if (tr.mute || tr.hits.empty()) continue;
+            if (tr.mute || (anySolo && ! tr.solo) || tr.hits.empty()) continue;
 
             for (const auto& h : tr.hits)
             {
