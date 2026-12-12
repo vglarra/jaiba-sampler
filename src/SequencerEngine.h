@@ -47,6 +47,9 @@ public:
     /** Live per-track mixer level (0-1), layered over the captured volume. */
     void setTrackVolume (int trackIdx, float volume);
 
+    /** Live per-track stereo balance (-1 left .. +1 right, 0 = centre). */
+    void setTrackPan (int trackIdx, float pan);
+
     /** Push a pad's current settings onto an already-installed track sound, live
         and without rebuilding it.  This is what keeps a track in step with the
         Control panel: Loop / OneShot, the start-end trim the loop runs between,
@@ -149,6 +152,7 @@ private:
     std::array<int,   SeqPattern::kTracks> gateCountdown {};
     std::array<int,   SeqPattern::kTracks> gateNote      {};
     std::array<float, SeqPattern::kTracks> trackLevel {};   // mixer fader
+    std::array<float, SeqPattern::kTracks> trackPan   {};   // mixer pan (-1..+1)
     std::array<float, SeqPattern::kTracks> soundLevel {};   // captured settings' volume
     std::array<double, SeqPattern::kTracks> trackRate {};   // sample rate of the installed sample
 
@@ -182,6 +186,7 @@ inline void SequencerEngine::prepareToPlay (double newSampleRate, int blockSize)
     gateNote  .fill (60);
     trackNote .fill (60);
     trackLevel.fill (1.0f);
+    trackPan  .fill (0.0f);
     soundLevel.fill (1.0f);
     trackRate .fill (44100.0);
 
@@ -441,6 +446,15 @@ inline void SequencerEngine::setTrackVolume (int trackIdx, float volume)
     if (trackIdx < 0 || trackIdx >= SeqPattern::kTracks) return;
     trackLevel[(size_t) trackIdx] = juce::jlimit (0.0f, 1.0f, volume);
     updateTrackGain (trackIdx);
+}
+
+inline void SequencerEngine::setTrackPan (int trackIdx, float pan)
+{
+    if (trackIdx < 0 || trackIdx >= SeqPattern::kTracks) return;
+    trackPan[(size_t) trackIdx] = juce::jlimit (-1.0f, 1.0f, pan);
+
+    if (auto& slot = trackEngines[(size_t) trackIdx])
+        slot->pan.store (trackPan[(size_t) trackIdx]);
 }
 
 //==============================================================================

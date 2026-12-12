@@ -295,8 +295,22 @@ public:
         }
 
         // ── Accumulate this pad's processed audio into the shared output buffer ──
-        for (int ch = 0; ch < juce::jmin(nCh, ownBuffer.getNumChannels()); ++ch)
-            outputBuffer.addFrom(ch, startSample, ownBuffer, ch, 0, numSamples);
+        // Apply stereo balance (sequencer track pan) only when non-centre, so the
+        // bank pads keep their exact unity-gain path at pan == 0.
+        const float panVal = pan.load();
+        if (panVal == 0.0f || nCh < 2 || ownBuffer.getNumChannels() < 2)
+        {
+            for (int ch = 0; ch < juce::jmin(nCh, ownBuffer.getNumChannels()); ++ch)
+                outputBuffer.addFrom(ch, startSample, ownBuffer, ch, 0, numSamples);
+        }
+        else
+        {
+            // Constant-gain balance: centre = unity both sides, hard L/R = one side muted.
+            const float gainL = panVal < 0.0f ? 1.0f : (1.0f - panVal);
+            const float gainR = panVal > 0.0f ? 1.0f : (1.0f + panVal);
+            outputBuffer.addFrom(0, startSample, ownBuffer, 0, 0, numSamples, gainL);
+            outputBuffer.addFrom(1, startSample, ownBuffer, 1, 0, numSamples, gainR);
+        }
     }
 
     //==========================================================================
@@ -692,6 +706,10 @@ public:
     std::atomic<float> volumeGain { 1.0f };
     std::atomic<float> normGain   { 1.0f };
     std::atomic<float> padGain    { 1.0f };  // EQ-tab gain knob (0–2, default 1)
+
+    // Stereo balance for sequencer pool tracks (-1 left .. +1 right, 0 = centre).
+    // Bank pads leave this at 0, so their unity-gain path is unchanged.
+    std::atomic<float> pan        { 0.0f };
     std::atomic<bool>  loopEnabled { false };
 
     // Playback mode params — stored so updateSamplerSounds() can read them.

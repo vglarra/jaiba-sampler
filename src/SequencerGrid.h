@@ -59,13 +59,14 @@ public:
     static constexpr int kMinRowH     = 13;
     static constexpr int kTouchRowH   = 26;   // minimum touch-friendly track height
     static constexpr int kRulerH   = 16;
-    static constexpr int kHeaderW  = 150;
+    static constexpr int kHeaderW  = 184;
     static constexpr int kStepW    = 26;
     static constexpr int kToolbarH = 40;   // per row; there are two (touch sized, +20%)
 
     // Row-header column split (within kHeaderW).
     static constexpr int kNumW   = 22;
     static constexpr int kVolW   = 36;
+    static constexpr int kPanW   = 34;
     static constexpr int kMuteW  = 18;
 
     //==========================================================================
@@ -261,8 +262,10 @@ private:
     private:
         int   dragRow      = -1;
         float dragStartVol = 1.0f;
+        float dragStartPan = 0.0f;
         int   dragStartY   = 0;
         bool  dragging     = false;
+        bool  panDrag      = false;
 
         int rowAt (int y) const;
     };
@@ -711,8 +714,8 @@ inline SeqControlPanel::SeqControlPanel()
     gridCanvas.onAuditionEnd = [this] (int row) { if (onAuditionEndTrack) onAuditionEndTrack (row); };
 
     headerCanvas.onEdited = [this] { notifyEdited(); };
-    headerCanvas.setTooltip ("Drag the % up/down to set the track level, "
-                             "double-click to reset it to 100%");
+    headerCanvas.setTooltip ("Drag the % up/down for the track level, the L/R cell "
+                             "for pan; double-click either to reset");
     headerCanvas.onTrackMenu = [this] (int row, int sx, int sy) { showTrackMenu (row, sx, sy); };
     headerCanvas.onAudition  = [this] (int row) { if (onAuditionTrack) onAuditionTrack (row); };
     headerCanvas.onAuditionEnd = [this] (int row) { if (onAuditionEndTrack) onAuditionEndTrack (row); };
@@ -1444,7 +1447,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                        ? juce::String{}
                        : juce::File (pads[r].sampleFilePath).getFileName();
 
-        const int nameW = w - kNumW - kVolW - kMuteW;
+        const int nameW = w - kNumW - kVolW - kPanW - kMuteW;
 
         // A detached track owns its sound, so show it as no longer tied to a pad.
         const bool detached = captured && ! tr.sound.linked;
@@ -1463,7 +1466,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                     juce::Justification::centredLeft, true);
 
         // Volume (drag to adjust)
-        const int volX = w - kVolW - kMuteW;
+        const int volX = w - kVolW - kPanW - kMuteW;
         g.setColour (juce::Colour (0xFF2E2E2E));
         g.fillRect (volX + 1, y + 2, kVolW - 4, rowH - 4);
         g.setColour (tr.volume >= 0.999f ? juce::Colour (0xFF8A8A8A) : juce::Colour (0xFF00CF7F));
@@ -1471,6 +1474,22 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
         g.drawText (juce::String (juce::roundToInt (tr.volume * 100.0f)) + "%",
                     juce::Rectangle<int> (volX, y, kVolW, rowH),
                     juce::Justification::centred, false);
+
+        // Pan (drag up/down to adjust; double-click to centre)
+        const int panX = w - kPanW - kMuteW;
+        g.setColour (juce::Colour (0xFF2E2E2E));
+        g.fillRect (panX + 1, y + 2, kPanW - 4, rowH - 4);
+        g.setColour (tr.pan == 0.0f ? juce::Colour (0xFF8A8A8A)
+                                    : juce::Colour (0xFF4DB8FF));
+        g.setFont (nameFont);
+        {
+            juce::String panLabel = "C";
+            if (tr.pan < 0.0f)      panLabel = "L" + juce::String (juce::roundToInt (-tr.pan * 100.0f));
+            else if (tr.pan > 0.0f) panLabel = "R" + juce::String (juce::roundToInt ( tr.pan * 100.0f));
+
+            g.drawText (panLabel, juce::Rectangle<int> (panX, y, kPanW, rowH),
+                        juce::Justification::centred, false);
+        }
 
         // Mute
         const int muteX = w - kMuteW;
@@ -1494,7 +1513,8 @@ inline void SeqControlPanel::HeaderCanvas::mouseDown (const juce::MouseEvent& e)
     if (row < 0) return;
 
     const int w = getWidth();
-    const int volX  = w - kVolW - kMuteW;
+    const int volX  = w - kVolW - kPanW - kMuteW;
+    const int panX  = w - kPanW - kMuteW;
     const int muteX = w - kMuteW;
 
     // Right-click anywhere on the row: detach, re-link, update, load, clear.
@@ -1509,6 +1529,15 @@ inline void SeqControlPanel::HeaderCanvas::mouseDown (const juce::MouseEvent& e)
         pattern->tracks[row].mute = ! pattern->tracks[row].mute;
         repaint();
         if (onEdited) onEdited();
+        return;
+    }
+
+    if (e.x >= panX)
+    {
+        dragRow      = row;
+        dragStartPan = pattern->tracks[row].pan;
+        dragStartY   = e.getPosition().y;
+        panDrag      = true;
         return;
     }
 
@@ -1534,7 +1563,9 @@ inline void SeqControlPanel::HeaderCanvas::mouseMove (const juce::MouseEvent& e)
 
     if (e.x >= w - kMuteW)
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    else if (e.x >= w - kVolW - kMuteW)
+    else if (e.x >= w - kMuteW - kPanW)
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    else if (e.x >= w - kMuteW - kPanW - kVolW)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -1551,9 +1582,19 @@ inline void SeqControlPanel::HeaderCanvas::mouseDrag (const juce::MouseEvent& e)
     if (! dragging && std::abs (dy) < 3) return;
     dragging = true;
 
-    // Vertical drag: up = louder.  200 px of travel spans the full range.
-    const float delta = (float) dy / 200.0f;
-    pattern->tracks[dragRow].volume = juce::jlimit (0.0f, 1.0f, dragStartVol + delta);
+    // Vertical drag.  200 px of travel spans the full range.
+    if (panDrag)
+    {
+        // Up = pan right, down = pan left.
+        const float delta = (float) dy / 200.0f;
+        pattern->tracks[dragRow].pan = juce::jlimit (-1.0f, 1.0f, dragStartPan + delta);
+    }
+    else
+    {
+        const float delta = (float) dy / 200.0f;
+        pattern->tracks[dragRow].volume = juce::jlimit (0.0f, 1.0f, dragStartVol + delta);
+    }
+
     repaint();
     if (onEdited) onEdited();
 }
@@ -1568,6 +1609,7 @@ inline void SeqControlPanel::HeaderCanvas::mouseUp (const juce::MouseEvent&)
 
     dragRow  = -1;
     dragging = false;
+    panDrag  = false;
 }
 
 inline void SeqControlPanel::HeaderCanvas::mouseDoubleClick (const juce::MouseEvent& e)
@@ -1577,13 +1619,18 @@ inline void SeqControlPanel::HeaderCanvas::mouseDoubleClick (const juce::MouseEv
     const int row = rowAt (e.y);
     if (row < 0) return;
 
-    const int volX = getWidth() - kVolW - kMuteW;
-    if (e.x >= volX)
-    {
+    const int volX = getWidth() - kVolW - kPanW - kMuteW;
+    const int panX = getWidth() - kPanW - kMuteW;
+
+    if (e.x >= panX)
+        pattern->tracks[row].pan = 0.0f;
+    else if (e.x >= volX)
         pattern->tracks[row].volume = 1.0f;
-        repaint();
-        if (onEdited) onEdited();
-    }
+    else
+        return;
+
+    repaint();
+    if (onEdited) onEdited();
 }
 
 //==============================================================================

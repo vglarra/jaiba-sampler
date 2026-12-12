@@ -5876,7 +5876,10 @@ void MainComponent::publishSeqPattern()
     seqEngine.setPattern (std::make_shared<SeqPattern> (seqPattern));
 
     for (int t = 0; t < SeqPattern::kTracks; ++t)
+    {
         seqEngine.setTrackVolume (t, seqPattern.tracks[(size_t) t].volume);
+        seqEngine.setTrackPan    (t, seqPattern.tracks[(size_t) t].pan);
+    }
 }
 
 // Snapshot a pad's sound (path + settings + a SHARED reference to its decoded
