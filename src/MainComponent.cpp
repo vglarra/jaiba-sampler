@@ -408,8 +408,8 @@ MainComponent::MainComponent()
       levelMeter.setSources(&outputPeakLevelL, &outputPeakLevelR);
       addAndMakeVisible(levelMeter);
 
-      // Fullscreen FFT visualizer toggle — hides the pad grid / sample card
-      // and shows an animated spectrum view filling the main content area.
+      // Master EQ / visualizer toggle — hides the pad grid / sample card and
+      // shows the master EQ view (viz modes are selected from inside the view).
       vizToggleButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF1a1a2e));
       vizToggleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFe040e0));
       vizToggleButton.setClickingTogglesState(true);
@@ -432,14 +432,14 @@ MainComponent::MainComponent()
       fftVisualizer.setVisible(false);
       addAndMakeVisible(fftVisualizer);
 
-      // Always start on the sample view (card + controls), never in the
-      // visualizer. The VIZ button still switches to it on demand.
+      // Always start on the sample view (card + controls), never in the EQ /
+      // visualizer. The EQ button still switches to it on demand.
       vizToggleButton.setToggleState(false, juce::dontSendNotification);
       sampleCard.setVisible(true);
       fftVisualizer.setVisible(false);
       fftVisualizer.stopVisualizer();
 
-      // ── Master EQ: restore saved bands and wire the VIZ EQ editor ──────────
+      // ── Master EQ: restore saved bands and wire the EQ editor ──────────────
       {
           float f[3], g[3];
           int   m[3];
@@ -7221,6 +7221,45 @@ void MainComponent::handleMidiLearn(int noteNumber)
 
     if (!isLearningMode)
         return;
+
+    // Reassignment rule: whichever pad has its Learn button active keeps the new
+    // note.  If another pad already owns this note, that pad loses the assignment
+    // so the same sensor can move to a new pad without leaving a duplicate behind.
+    const int targetPad = padManager.selectedPadIndex;
+    bool reassigned = false;
+
+    for (int i = 0; i < PadManager::kMaxPads; ++i)
+    {
+        if (i == targetPad)
+            continue;
+
+        auto& ps = padManager.padSettings[i];
+        if (ps.midiNote != noteNumber)
+            continue;
+
+        // Clear the MIDI routing assignment (note + channel).
+        ps.midiNote    = -1;
+        ps.midiChannel = -1;
+
+        // Drop this pad's synth sounds so it no longer sounds on that note.
+        // The decoded sample stays in RAM for a later re-learn / re-assignment.
+        if (padManager.hasEngine(i))
+        {
+            auto& engine = padManager.getEngine(i);
+            engine.clearActiveSoundFlags();
+            engine.forceStopAllVoices();
+            engine.clearSoundsAndVoices();
+        }
+
+        // MNFreeze intercept keys off the same note — detach it too.
+        padMnFreeze[i].note.store(-1, std::memory_order_relaxed);
+        padMnFreeze[i].ch  .store(-1, std::memory_order_relaxed);
+
+        reassigned = true;
+    }
+
+    if (reassigned)
+        markKitDirty();
 
     // setMidiNoteFromLearn:
     //   1. Updates the card note display

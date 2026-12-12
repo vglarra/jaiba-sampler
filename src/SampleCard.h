@@ -1292,10 +1292,9 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(transientCountLabel);
 
         // ===== TAB BAR =====
-        auto setupTab = [](juce::TextButton& btn, bool active)
+        auto setupTab = [](TerminalTabButton& btn, bool active)
         {
-            btn.setColour(juce::TextButton::buttonColourId,  active ? juce::Colour(0xFF555555) : juce::Colour(0xFF333333));
-            btn.setColour(juce::TextButton::textColourOffId, active ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF888888));
+            btn.setActive(active);
         };
         setupTab(controlsTabButton, true);
         controlsTabButton.onClick = [this] { setActiveTab(0); };
@@ -5227,17 +5226,55 @@ void adjustPitchUp()
         juce::TextButton tapClearButton;
     };
 
+    // Terminal-style tab button: "inverse video" when active (bright phosphor
+    // fill + black text), dim phosphor outline when inactive. Colours follow the
+    // current theme's phosphor (green for Dark, the accent for terminal skins).
+    struct TerminalTabButton : public juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+
+        bool isActiveTab = false;
+
+        void setActive (bool active) { isActiveTab = active; repaint(); }
+
+        void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+        {
+            const auto phosphor = Theme::phosphor();
+            const auto inactive = Theme::phosphorInactive();
+            auto bounds          = getLocalBounds().toFloat().reduced (0.5f);
+            const float corner   = 3.0f;
+
+            if (isActiveTab || down)
+            {
+                g.setColour (phosphor);
+                g.fillRoundedRectangle (bounds, corner);
+            }
+            else
+            {
+                g.setColour (inactive);
+                g.fillRoundedRectangle (bounds, corner);
+                g.setColour (phosphor.withAlpha (highlighted ? 0.95f : 0.55f));
+                g.drawRoundedRectangle (bounds, corner, 1.0f);
+            }
+
+            g.setColour ((isActiveTab || down) ? juce::Colours::black : phosphor);
+            g.setFont (juce::Font (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::bold));
+            g.drawText (getButtonText(), getLocalBounds().toFloat().reduced (2.0f, 1.0f),
+                        juce::Justification::centred, false);
+        }
+    };
+
     // ===== TAB BAR =====
     int activeTab = 0;  // 0=Controls, 1=ADSR, 2=EQ, 3=Rec, 4=Seq
     int controlsPage = 0;  // 0=Pitch, 1=Play, 2=Markers (< > page the Controls tab)
     static constexpr int kNumControlsPages = 3;
     juce::TextButton tabPrevButton     { "<" };
     juce::TextButton tabNextButton     { ">" };
-    juce::TextButton controlsTabButton { "Controls" };
-    juce::TextButton adsrTabButton     { "ADSR" };
-    juce::TextButton eqTabButton       { "EQ" };
-    juce::TextButton recTabButton      { "Rec" };
-    juce::TextButton seqTabButton      { "Seq" };
+    TerminalTabButton controlsTabButton { "Controls" };
+    TerminalTabButton adsrTabButton     { "ADSR" };
+    TerminalTabButton eqTabButton       { "EQ" };
+    TerminalTabButton recTabButton      { "Rec" };
+    TerminalTabButton seqTabButton      { "Seq" };
 
     // Waveform zoom buttons (touch): +/- amplitude on the right edge,
     // +/- wave length along the bottom edge.
@@ -5537,12 +5574,9 @@ void adjustPitchUp()
     //==============================================================================
     // Tab bar helpers
 
-    static void applyTabStyle(juce::TextButton& btn, bool active)
+    static void applyTabStyle(TerminalTabButton& btn, bool active)
     {
-        btn.setColour(juce::TextButton::buttonColourId,
-                      active ? juce::Colour(0xFF555555) : juce::Colour(0xFF333333));
-        btn.setColour(juce::TextButton::textColourOffId,
-                      active ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF888888));
+        btn.setActive(active);
     }
 
     void setActiveTab(int tab)

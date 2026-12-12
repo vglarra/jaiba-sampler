@@ -611,9 +611,10 @@ private:
     juce::Label        appTitleLabel;   // first-row title (replaces the SVG logo)
 
     //==============================================================================
-    // Fullscreen FFT audio visualizer — toggled via vizToggleButton in the footer.
+    // Master EQ / FFT visualizer view — toggled via the EQ button in the footer.
+    // The view defaults to the master EQ; its viz modes are selected from inside.
     FftVisualizerView fftVisualizer;
-    juce::TextButton  vizToggleButton { "VIZ" };
+    juce::TextButton  vizToggleButton { "EQ" };
     bool              vizMode = false;
 
     // True when the "Fullscreen (hide OS bar)" display mode is active. On Linux

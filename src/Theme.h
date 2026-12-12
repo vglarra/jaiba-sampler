@@ -105,6 +105,14 @@ struct Theme
     static juce::Colour outline()             { return palette().outline; }
     static juce::Colour accent()              { return palette().accent; }
 
+    // "Phosphor" colour for terminal-style controls such as the sampler card's
+    // tab buttons. Terminal skins use their own accent; the Dark skin falls back
+    // to a classic green phosphor (GW-BASIC look).
+    static juce::Colour phosphor()            { return isTerminal() ? accent() : juce::Colour (0xFF33FF66); }
+
+    // Dark, phosphor-tinted fill behind inactive terminal-style controls.
+    static juce::Colour phosphorInactive()    { return isTerminal() ? outline() : juce::Colour (0xFF08150C); }
+
     static juce::Colour waveBackground()      { return palette().waveBackground; }
     static juce::Colour waveBorder()          { return palette().waveBorder; }
     static juce::Colour waveRulerBackground() { return palette().waveRulerBackground; }
