@@ -243,15 +243,16 @@ struct SeqHit
 // buffer, so detaching costs no duplicate sample RAM.
 // What a track's row-header menu can ask for.
 enum class SeqTrackAction { ToggleLink = 0, UpdateFromPad, LoadSample, ClearTrack,
-                            ToggleLoop, ToggleOneShot, PushToPad };
+                            ToggleLoop, ToggleOneShot, PushToPad, EditInCard,
+                            EraseHits };
 
 struct SeqSound
 {
     bool        hasSound  = false;
-    // Linked tracks mirror their pad's sound (Loop/OneShot/trim/pitch/mix), which is
-    // what you want while designing.  Detaching freezes the snapshot so the track
-    // owns its sound and can hold a sample no pad has.
-    bool        linked    = true;
+    // A captured track owns its sound (independent of the pads).  `linked` is a
+    // runtime-only state meaning "an edit session is currently open against a pad"
+    // (see the track edit slot); it is false the rest of the time.
+    bool        linked    = false;
     int         sourcePad = 0;    // pad it came from — label/default only
     PadSettings settings;         // includes sampleFilePath; sound-relevant fields only
     double      sampleRate = 44100.0;   // of the captured audio (runtime; rebuilt on load)
@@ -274,7 +275,7 @@ struct SeqSound
     void loadFromXml (const juce::XmlElement& el)
     {
         sourcePad = el.getIntAttribute ("pad", 0);
-        linked    = el.getIntAttribute ("linked", 1) != 0;
+        linked    = el.getIntAttribute ("linked", 0) != 0;
         settings.loadFromXml (el);
         hasSound = settings.sampleFilePath.isNotEmpty();
     }

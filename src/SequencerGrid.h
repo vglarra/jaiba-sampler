@@ -59,7 +59,7 @@ public:
     static constexpr int kMinRowH     = 13;
     static constexpr int kTouchRowH   = 26;   // minimum touch-friendly track height
     static constexpr int kRulerH   = 16;
-    static constexpr int kHeaderW  = 202;
+    static constexpr int kHeaderW  = 224;
     static constexpr int kStepW    = 26;
     static constexpr int kToolbarH = 40;   // per row; there are two (touch sized, +20%)
 
@@ -69,6 +69,7 @@ public:
     static constexpr int kPanW   = 34;
     static constexpr int kSoloW  = 18;
     static constexpr int kMuteW  = 18;
+    static constexpr int kMenuW  = 22;   // "⋯" per-row menu (touch-friendly)
 
     //==========================================================================
     // Fired whenever the pattern is edited (MainComponent marks the kit dirty).
@@ -829,8 +830,9 @@ inline void SeqControlPanel::showTrackMenu (int row, int screenX, int screenY)
 
     m.addSeparator();
     m.addItem (3, "Load sample into track...");
-    m.addItem (7, "Edit in pad " + juce::String (row + 1) + " (dumps that pad)");
+    m.addItem (7, "Edit track in card");
     m.addSeparator();
+    m.addItem (8, "Erase steps (keep sound)");
     m.addItem (4, "Clear this track");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
@@ -847,7 +849,8 @@ inline void SeqControlPanel::showTrackMenu (int row, int screenX, int screenY)
                 case 4:  a = SeqTrackAction::ClearTrack;    break;
                 case 5:  a = SeqTrackAction::ToggleLoop;    break;
                 case 6:  a = SeqTrackAction::ToggleOneShot; break;
-                case 7:  a = SeqTrackAction::PushToPad;     break;
+                case 7:  a = SeqTrackAction::EditInCard;    break;
+                case 8:  a = SeqTrackAction::EraseHits;     break;
                 default: return;
             }
 
@@ -1448,26 +1451,27 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                        ? juce::String{}
                        : juce::File (pads[r].sampleFilePath).getFileName();
 
-        const int nameW = w - kNumW - kVolW - kPanW - kSoloW - kMuteW;
+        const int nameW = w - kNumW - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
 
-        // A detached track owns its sound, so show it as no longer tied to a pad.
-        const bool detached = captured && ! tr.sound.linked;
+        // A captured track owns its sound (independent).  `linked` is the special
+        // case: an edit session is currently open against a pad, so flag it.
+        const bool editing = captured && tr.sound.linked;
 
-        if (detached)
+        if (editing)
         {
-            g.setColour (juce::Colour (0xFF8A6A20));
+            g.setColour (juce::Colour (0xFF3A8FE0));
             g.fillRect (kNumW - 3, y + 2, 2, rowH - 4);
         }
 
-        g.setColour (detached ? juce::Colour (0xFFD8C090)
-                              : (captured ? juce::Colour (0xFFCFCFCF) : juce::Colour (0xFF6E6E6E)));
+        g.setColour (editing ? juce::Colour (0xFF8FC4FF)
+                             : (captured ? juce::Colour (0xFFCFCFCF) : juce::Colour (0xFF6E6E6E)));
         g.setFont (nameFont);
         g.drawText (name.isEmpty() ? juce::String ("-") : name,
                     juce::Rectangle<int> (kNumW, y, nameW - 2, rowH),
                     juce::Justification::centredLeft, true);
 
         // Volume (drag to adjust)
-        const int volX = w - kVolW - kPanW - kSoloW - kMuteW;
+        const int volX = w - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
         g.setColour (juce::Colour (0xFF2E2E2E));
         g.fillRect (volX + 1, y + 2, kVolW - 4, rowH - 4);
         g.setColour (tr.volume >= 0.999f ? juce::Colour (0xFF8A8A8A) : juce::Colour (0xFF00CF7F));
@@ -1477,7 +1481,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                     juce::Justification::centred, false);
 
         // Pan (drag up/down to adjust; double-click to centre)
-        const int panX = w - kPanW - kSoloW - kMuteW;
+        const int panX = w - kPanW - kSoloW - kMuteW - kMenuW;
         g.setColour (juce::Colour (0xFF2E2E2E));
         g.fillRect (panX + 1, y + 2, kPanW - 4, rowH - 4);
         g.setColour (tr.pan == 0.0f ? juce::Colour (0xFF8A8A8A)
@@ -1493,7 +1497,7 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
         }
 
         // Solo
-        const int soloX = w - kSoloW - kMuteW;
+        const int soloX = w - kSoloW - kMuteW - kMenuW;
         g.setColour (tr.solo ? juce::Colour (0xFFD8B020) : juce::Colour (0xFF303030));
         g.fillRect (soloX + 1, y + 2, kSoloW - 3, rowH - 4);
         g.setColour (tr.solo ? juce::Colour (0xFF111111) : juce::Colour (0xFFDDDDDD));
@@ -1502,12 +1506,21 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                     juce::Justification::centred, false);
 
         // Mute
-        const int muteX = w - kMuteW;
+        const int muteX = w - kMuteW - kMenuW;
         g.setColour (tr.mute ? juce::Colour (0xFFCC4444) : juce::Colour (0xFF303030));
         g.fillRect (muteX + 1, y + 2, kMuteW - 3, rowH - 4);
         g.setColour (juce::Colour (0xFFDDDDDD));
         g.setFont (nameFont);
         g.drawText ("M", juce::Rectangle<int> (muteX, y, kMuteW, rowH),
+                    juce::Justification::centred, false);
+
+        // Per-row menu ("⋯") — opens the track context menu with one tap.
+        const int menuX = w - kMenuW;
+        g.setColour (juce::Colour (0xFF242424));
+        g.fillRect (menuX + 1, y + 2, kMenuW - 3, rowH - 4);
+        g.setColour (juce::Colour (0xFFCECECE));
+        g.setFont (nameFont);
+        g.drawText ("\xe2\x8b\xaf", juce::Rectangle<int> (menuX, y, kMenuW, rowH),
                     juce::Justification::centred, false);
 
         g.setColour (juce::Colour (0xFF2E2E2E));
@@ -1523,13 +1536,21 @@ inline void SeqControlPanel::HeaderCanvas::mouseDown (const juce::MouseEvent& e)
     if (row < 0) return;
 
     const int w = getWidth();
-    const int volX  = w - kVolW - kPanW - kSoloW - kMuteW;
-    const int panX  = w - kPanW - kSoloW - kMuteW;
-    const int soloX = w - kSoloW - kMuteW;
-    const int muteX = w - kMuteW;
+    const int volX  = w - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
+    const int panX  = w - kPanW - kSoloW - kMuteW - kMenuW;
+    const int soloX = w - kSoloW - kMuteW - kMenuW;
+    const int muteX = w - kMuteW - kMenuW;
+    const int menuX = w - kMenuW;
 
     // Right-click anywhere on the row: detach, re-link, update, load, clear.
     if (e.mods.isPopupMenu())
+    {
+        if (onTrackMenu) onTrackMenu (row, e.getScreenX(), e.getScreenY());
+        return;
+    }
+
+    // Per-row "⋯" button — open the same menu with a single touch.
+    if (e.x >= menuX)
     {
         if (onTrackMenu) onTrackMenu (row, e.getScreenX(), e.getScreenY());
         return;
@@ -1580,13 +1601,15 @@ inline void SeqControlPanel::HeaderCanvas::mouseMove (const juce::MouseEvent& e)
 {
     const int w = getWidth();
 
-    if (e.x >= w - kMuteW)
+    if (e.x >= w - kMenuW)
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    else if (e.x >= w - kMuteW - kSoloW)
+    else if (e.x >= w - kMenuW - kMuteW)
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    else if (e.x >= w - kMuteW - kSoloW - kPanW)
+    else if (e.x >= w - kMenuW - kMuteW - kSoloW)
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    else if (e.x >= w - kMenuW - kMuteW - kSoloW - kPanW)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    else if (e.x >= w - kMuteW - kSoloW - kPanW - kVolW)
+    else if (e.x >= w - kMenuW - kMuteW - kSoloW - kPanW - kVolW)
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     else
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -1640,9 +1663,9 @@ inline void SeqControlPanel::HeaderCanvas::mouseDoubleClick (const juce::MouseEv
     const int row = rowAt (e.y);
     if (row < 0) return;
 
-    const int volX  = getWidth() - kVolW - kPanW - kSoloW - kMuteW;
-    const int panX  = getWidth() - kPanW - kSoloW - kMuteW;
-    const int soloX = getWidth() - kSoloW - kMuteW;
+    const int volX  = getWidth() - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
+    const int panX  = getWidth() - kPanW - kSoloW - kMuteW - kMenuW;
+    const int soloX = getWidth() - kSoloW - kMuteW - kMenuW;
 
     if (e.x >= panX && e.x < soloX)
         pattern->tracks[row].pan = 0.0f;

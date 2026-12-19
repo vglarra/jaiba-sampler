@@ -38,6 +38,11 @@ public:
     void setMidiFreezeLocked (bool locked) { midiFreezeLocked = locked; repaint(); }
     bool isMidiFreezeLocked() const        { return midiFreezeLocked; }
 
+    // Track-edit "borrowed pad" indicator — a red blinking border while this pad
+    // is temporarily occupied as the edit instance for a sequencer track.
+    void setTrackEditActive (bool a)  { trackEditActive = a;  repaint(); }
+    void setTrackEditBlink  (bool on) { trackEditBlinkOn = on; repaint(); }
+
     std::function<void(int)> onClicked;
 
     // Go fuchsia immediately with no auto-restore timer.
@@ -183,6 +188,14 @@ public:
                                                   (int) b.getWidth() - 12, nameH);
             g.drawFittedText (dn, textArea, juce::Justification::left, 1);
         }
+
+        // Track-edit "borrowed pad" — red blinking border.
+        if (trackEditActive)
+        {
+            g.setColour (trackEditBlinkOn ? juce::Colour (0xFFFF3030)
+                                          : juce::Colour (0x55802020));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 6.0f, 3.0f);
+        }
     }
 
     bool hitTest (int x, int y) override
@@ -213,6 +226,8 @@ private:
     juce::String sampleName;
     bool         isHovered       = false;
     bool         midiFreezeLocked = false;  // ice-blue dot when MNFreeze loop is active
+    bool         trackEditActive = false;   // red blinking border while borrowed for track editing
+    bool         trackEditBlinkOn = false;
 
     juce::Path cachedPath;
 };
@@ -298,6 +313,7 @@ public:
         bottomRow.onPadClicked  = [this] (int idx) { handlePadClicked  (idx); };
         topRow.onPadReleased    = [this] (int idx) { handlePadReleased (idx); };
         bottomRow.onPadReleased = [this] (int idx) { handlePadReleased (idx); };
+        trackEditBlinkTimer.owner = this;
     }
 
     void setRowHeight (int h) { rowHeight = h; resized(); }
@@ -387,6 +403,38 @@ public:
         if (auto* p = padAt (idx)) p->setMidiFreezeLocked (locked);
     }
 
+    // Track-edit "borrowed pad" — red blinking border on the pad being used as
+    // the temporary edit instance for a sequencer track.
+    void setTrackEditPad (int idx)
+    {
+        clearTrackEditPad ();
+        trackEditIndex = idx;
+        trackEditBlinkOn = true;
+        if (auto* p = padAt (idx))
+        {
+            p->setTrackEditActive (true);
+            p->setTrackEditBlink (true);
+        }
+        trackEditBlinkTimer.startTimer (400);
+    }
+
+    void clearTrackEditPad ()
+    {
+        if (trackEditIndex >= 0)
+            if (auto* p = padAt (trackEditIndex))
+                p->setTrackEditActive (false);
+        trackEditIndex = -1;
+        trackEditBlinkTimer.stopTimer ();
+    }
+
+    void trackEditBlinkTick ()
+    {
+        trackEditBlinkOn = ! trackEditBlinkOn;
+        if (trackEditIndex >= 0)
+            if (auto* p = padAt (trackEditIndex))
+                p->setTrackEditBlink (trackEditBlinkOn);
+    }
+
     int getSelectedPadIndex() const { return selectedIndex; }
 
     std::function<void(int)> onPadSelected;
@@ -399,6 +447,14 @@ private:
     int            rowHeight;
     TrianglePadRow topRow, bottomRow;
     int            selectedIndex = -1;
+    int            trackEditIndex = -1;
+    bool           trackEditBlinkOn = false;
+
+    struct TrackEditBlinkTimer : public juce::Timer
+    {
+        TrianglePadGrid* owner = nullptr;
+        void timerCallback() override { if (owner) owner->trackEditBlinkTick(); }
+    } trackEditBlinkTimer;
 
     TrianglePad* padAt (int idx)
     {

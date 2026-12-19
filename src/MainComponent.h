@@ -284,6 +284,10 @@ private:
     void refreshSeqTracksFromPad (int padIndex);   // LINKED tracks captured from a pad follow it
     bool ensureSeqTrackSound (int trackIdx);       // capture/adopt a track's sound if it can
     void retrySeqTrackCapture (int padIdx);        // called once a pad's sample is decoded
+    void enterTrackEdit (int trackIdx);            // borrow pad N to edit a track's sound in the card
+    void applyTrackEdit ();                        // commit the card back to the track, restore pad
+    void cancelTrackEdit ();                       // discard the edit, restore pad
+    void restoreBorrowedTrackPad ();               // put the borrowed pad back the way it was
     void handleSeqTrackAction (int trackIdx, SeqTrackAction action);
     void loadSampleIntoTrack (int trackIdx);
     void pushTrackToPad (int trackIdx, int padIdx);
@@ -382,7 +386,7 @@ private:
 
     //==============================================================================
     // MIDI Learn handling
-    void handleMidiLearn(int noteNumber);
+    void handleMidiLearn(int noteNumber, int channel);
 
     //==============================================================================
     // Draggable label for base tuning frequency (400–480 Hz, default 440 Hz).
@@ -508,6 +512,11 @@ private:
     PadSelectionSource padSelectionSource  = PadSelectionSource::Bank;
     int                selectedGlobalPadIndex = -1;
     bool               globalPadPlaying[PadManager::kNumGlobalPads] = {};
+
+    // Track edit (borrow-pad) state: which track is being edited in the card,
+    // and the borrowed pad's original settings so it can be restored afterwards.
+    int         trackEditIndex     = -1;
+    PadSettings trackEditPadBackup;
 
     void selectGlobalPad          (int slotIdx);
     void toggleGlobalPadPlayback  (int slotIdx);

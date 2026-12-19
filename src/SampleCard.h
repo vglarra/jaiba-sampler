@@ -630,6 +630,22 @@ juce::TextButton::ConnectedOnRight);
         learnButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFE25A00));
         learnButton.onClick = [this] { toggleLearnMode(); };
         addAndMakeVisible(learnButton);
+
+        // Track-edit banner (hidden until a sequencer track is borrowed for editing).
+        trackEditLabel.setFont (juce::Font (13.0f, juce::Font::bold));
+        trackEditLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF8FC4FF));
+        trackEditLabel.setJustificationType (juce::Justification::centredLeft);
+        addChildComponent (trackEditLabel);
+
+        trackEditApplyButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2F6B4F));
+        trackEditApplyButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        trackEditApplyButton.onClick = [this] { if (onTrackEditApply) onTrackEditApply(); };
+        addChildComponent (trackEditApplyButton);
+
+        trackEditCancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF5A2A2A));
+        trackEditCancelButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        trackEditCancelButton.onClick = [this] { if (onTrackEditCancel) onTrackEditCancel(); };
+        addChildComponent (trackEditCancelButton);
         
         // Configure waveform area with viewport
         waveformComponent = std::make_unique<WaveformComponent>(
@@ -1814,7 +1830,21 @@ juce::TextButton::ConnectedOnRight);
         auto area = getLocalBounds();
         // Add margin around the entire card content (10px on each side)
         area.reduce(10, 10);
-        
+
+        // Track-edit banner: reserve a strip while a track is borrowed for editing.
+        if (trackEditing)
+        {
+            auto banner = area.removeFromTop (34);
+            trackEditLabel.setBounds (banner.removeFromLeft (150).reduced (2));
+            trackEditCancelButton.setBounds (banner.removeFromRight (76).withSizeKeepingCentre (70, 26));
+            trackEditApplyButton.setBounds  (banner.removeFromRight (120).withSizeKeepingCentre (112, 26));
+            area.removeFromTop (6);
+        }
+
+        // The banner steals 40px of vertical space, so shrink the waveform by the
+        // same amount to keep the tab bar + footer anchored where they normally sit.
+        const int editBannerH = trackEditing ? 40 : 0;
+
         // ===== TOP ROW: slightly taller so the volume slider has room =====
         constexpr int kTopBtnH = 24; // same as kBtnH in Controls tab
         auto topRow = area.removeFromTop(30);
@@ -1885,11 +1915,11 @@ juce::TextButton::ConnectedOnRight);
         const bool seqTabActive = (activeTab == 4);
         // The ADSR tab gives its knobs more room by shrinking the waveform,
         // EQ splits 50/50, the Seq tab hides the waveform entirely.
-        const int nonWaveOverhead = (activeTab == 1) ? 258 : 206;
+        const int nonWaveOverhead = ((activeTab == 1) ? 258 : 206) + editBannerH;
 
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
-            ? juce::jmax(kMinWaveformH, (int) ((getHeight() - 126) * (expandedView ? 0.42 : 0.5)))
+            ? juce::jmax(kMinWaveformH, (int) ((getHeight() - 126 - editBannerH) * (expandedView ? 0.42 : 0.5)))
             : (seqTabActive ? 0 : juce::jmax(kMinWaveformH, getHeight() - nonWaveOverhead));
         
         // ===== CRITICAL FIX #1: Reserve scrollbar space in viewport bounds =====
@@ -2135,13 +2165,21 @@ juce::TextButton::ConnectedOnRight);
     
     void paint(juce::Graphics& g) override
     {
-        // Draw card background
-        g.setColour(Theme::card());
-        g.fillRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
-
-        // Draw card border
-        g.setColour(Theme::cardBorder());
-        g.drawRoundedRectangle(getLocalBounds().toFloat(), 8.0f, 1.5f);
+        // Draw card background — a glow dark blue while a track is being edited.
+        if (trackEditing)
+        {
+            g.setColour (juce::Colour (0xFF0A1A32));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+            g.setColour (juce::Colour (0xFF2A6BB0));
+            g.drawRoundedRectangle (getLocalBounds().toFloat(), 8.0f, 2.0f);
+        }
+        else
+        {
+            g.setColour (Theme::card());
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+            g.setColour (Theme::cardBorder());
+            g.drawRoundedRectangle (getLocalBounds().toFloat(), 8.0f, 1.5f);
+        }
 
         // Draw footer background — slightly darker than card to visually frame the info row.
         // Clip to the card's rounded rect so bottom corners stay rounded.
@@ -2958,6 +2996,23 @@ juce::TextButton::ConnectedOnRight);
     }
     
     bool isInLearningMode() const { return isLearning; }
+
+    // Show/hide the track-edit banner (label + Apply/Cancel).  Called by
+    // MainComponent when a sequencer track is borrowed into the card.
+    void setTrackEditMode (bool on, int trackNum)
+    {
+        trackEditing = on;
+        trackEditLabel.setVisible (on);
+        trackEditApplyButton.setVisible (on);
+        trackEditCancelButton.setVisible (on);
+
+        if (on)
+            trackEditLabel.setText ("EDITING TRACK " + juce::String (trackNum + 1),
+                                    juce::dontSendNotification);
+
+        resized();
+        repaint();
+    }
     
     void setMidiNoteFromLearn(int note)
     {
@@ -4689,6 +4744,11 @@ void adjustPitchUp()
     juce::TextButton prevButton{"Prev"};
     juce::TextButton nextButton{"Next"};
     juce::TextButton learnButton{"Learn"};  // MIDI Learn button
+
+    // Track-edit banner — shown while a sequencer track is borrowed into the card.
+    juce::Label      trackEditLabel;
+    juce::TextButton trackEditApplyButton  { "Apply to track" };
+    juce::TextButton trackEditCancelButton { "Cancel" };
     // Finger-sized horizontal scrollbar for the waveform viewport.
     struct BigScrollbarLAF : public juce::LookAndFeel_V4
     {
@@ -4823,6 +4883,9 @@ void adjustPitchUp()
     
     // MIDI Learn state
     bool isLearning = false;
+
+    // Track-edit (borrow-pad) state
+    bool trackEditing = false;
     
     // Audio components
     juce::AudioFormatManager& formatManager;
@@ -5789,6 +5852,10 @@ public:
 
     // Fired when the Seq tab edits the pattern — MainComponent marks the kit dirty.
     std::function<void()> onSequenceEdited;
+
+    // Track-edit banner buttons.
+    std::function<void()> onTrackEditApply;
+    std::function<void()> onTrackEditCancel;
 
     // Seq tab wiring.  `pattern` is MainComponent's live SeqPattern for the active
     // bank; `pads` is the 16 live pads, used only as a dim fallback label before a

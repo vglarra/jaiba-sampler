@@ -668,6 +668,8 @@ MainComponent::MainComponent()
     sampleCard.onSeqTimeSigChanged = [this] (int num, int den) { setClickTimeSig (num, den); };
     sampleCard.onSeqAuditionTrack = [this] (int track) { seqEngine.auditionTrack (track); };
     sampleCard.onSeqAuditionEnd   = [this] (int track) { seqEngine.endAudition (track); };
+    sampleCard.onTrackEditApply   = [this] { applyTrackEdit (); };
+    sampleCard.onTrackEditCancel  = [this] { cancelTrackEdit (); };
     sampleCard.onSeqTrackAction = [this] (int track, SeqTrackAction a)
     {
         handleSeqTrackAction (track, a);
@@ -1704,8 +1706,9 @@ void MainComponent::loadSampleFile(const juce::File& file)
         sample->file = file;
         sample->name = file.getFileName();
 
-        // IMPORTANT: Use the current MIDI note from the card as the root note
-        sample->rootNote = sampleCard.getMidiNote();  // Use card's current note
+        // IMPORTANT: Use the current MIDI note from the card as the root note.
+        // Fall back to a valid note when the card shows "-- off" (-1).
+        sample->rootNote = juce::jlimit (0, 127, sampleCard.getMidiNote() >= 0 ? sampleCard.getMidiNote() : 60);
 
         // For single-note mode, all notes are the same
         sample->lowNote = sample->rootNote;
@@ -1827,9 +1830,11 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
     // and saveCurrentSampleState which flushes disk I/O — both would block here for seconds).
     if (isLearningMode && message.isNoteOn())
     {
-        const int learnedNote = message.getNoteNumber();
+        const int learnedNote    = message.getNoteNumber();
+        const int learnedChannel = message.getChannel();
         midiCollector.addMessageToQueue(message);
-        juce::MessageManager::callAsync([this, learnedNote] { handleMidiLearn(learnedNote); });
+        juce::MessageManager::callAsync ([this, learnedNote, learnedChannel]
+                                         { handleMidiLearn (learnedNote, learnedChannel); });
         return;
     }
 
@@ -2111,9 +2116,13 @@ void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettin
         auto* sample = new MappedSample();
         sample->file            = file;
         sample->name            = file.getFileName();
-        sample->rootNote        = settings.midiNote;
-        sample->lowNote         = settings.midiNote;
-        sample->highNote        = settings.midiNote;
+        // A pad whose MIDI note was cleared (midiNote = -1) still has a loaded
+        // sample that must stay tappable on screen: fall back to a valid note the
+        // same way loadSampleFileAsync does, instead of storing an invalid -1.
+        const int rootNote = juce::jlimit (0, 127, settings.midiNote >= 0 ? settings.midiNote : 60);
+        sample->rootNote        = rootNote;
+        sample->lowNote         = rootNote;
+        sample->highNote        = rootNote;
         sample->sampleRate      = reader->sampleRate;
         sample->numChannels     = reader->numChannels;
         sample->lengthInSamples = reader->lengthInSamples;
@@ -3945,7 +3954,10 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
     auto* sample = new MappedSample();
     sample->file   = file;
     sample->name   = file.getFileName();
-    int currentNote = sampleCard.getMidiNote();
+    // A pad whose MIDI note is cleared (card shows "-- off") still needs a valid
+    // trigger note so it stays tappable on screen: fall back to 60 like the other
+    // load paths instead of storing an invalid -1.
+    const int currentNote = juce::jlimit (0, 127, sampleCard.getMidiNote() >= 0 ? sampleCard.getMidiNote() : 60);
     sample->rootNote = currentNote;
     sample->lowNote  = currentNote;
     sample->highNote = currentNote;
@@ -4235,8 +4247,10 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
         }
 
         // MIDI routing: resolve rootNote AFTER all restore blocks so kit-loaded
-        // and trim-preserved MIDI notes are correctly reflected.
-        sample->rootNote = sampleCard.getMidiNote();
+        // and trim-preserved MIDI notes are correctly reflected.  Fall back to a
+        // valid note when the pad has no MIDI assignment (card shows "-- off"),
+        // otherwise the pad would be untriggerable on screen.
+        sample->rootNote = juce::jlimit (0, 127, sampleCard.getMidiNote() >= 0 ? sampleCard.getMidiNote() : 60);
         sample->lowNote  = sample->rootNote;
         sample->highNote = sample->rootNote;
 
@@ -5897,6 +5911,7 @@ bool MainComponent::captureTrackFromPad (int trackIdx)
         return false;
 
     tr.sound.hasSound   = true;
+    tr.sound.linked     = false;   // capture = independent snapshot; no auto-follow
     tr.sound.sourcePad  = trackIdx;
     tr.sound.settings   = ps;
     tr.sound.sampleRate = padEngine.getSelectedSampleRate();
@@ -6023,9 +6038,13 @@ void MainComponent::refreshSeqTracksFromPad (int padIndex)
 
         if (! fromThisPad) continue;
 
-        // The track's sound follows the pad it came from, so a Loop, OneShot or
-        // start/end edit reaches the sequencer without re-recording the step.
+        // The track's SHAPE follows the pad it came from (Loop, OneShot, trim,
+        // pitch, envelope, EQ, gain), but its sample identity does not: the track
+        // keeps the file it was captured with, so swapping the pad's sample can
+        // never silently re-point a captured track at a different sound.
+        const juce::String ownFile = tr.sound.settings.sampleFilePath;
         tr.sound.settings = ps;
+        tr.sound.settings.sampleFilePath = ownFile;
         tr.sound.settings.savedPatterns.clear();
         tr.sound.settings.midiDevice.clear();
         tr.sound.settings.zoomLevel          = 1.0;
@@ -6100,6 +6119,10 @@ void MainComponent::handleSeqTrackAction (int trackIdx, SeqTrackAction action)
             pushTrackToPad (trackIdx, trackIdx);   // track N <-> pad N
             return;
 
+        case SeqTrackAction::EditInCard:
+            enterTrackEdit (trackIdx);
+            return;
+
         case SeqTrackAction::ClearTrack:
         {
             tr.hits.clear();
@@ -6108,6 +6131,15 @@ void MainComponent::handleSeqTrackAction (int trackIdx, SeqTrackAction action)
             seqEngine.clearTrackSound (trackIdx);
             sampleCard.showTrimToast ("Track " + juce::String (trackIdx + 1) + " cleared",
                                       false);
+            break;
+        }
+
+        case SeqTrackAction::EraseHits:
+        {
+            // Drop this track's recorded steps but keep its sound.
+            tr.hits.clear();
+            sampleCard.showTrimToast ("Track " + juce::String (trackIdx + 1)
+                                      + " steps erased (sound kept)", false);
             break;
         }
 
@@ -6250,6 +6282,157 @@ void MainComponent::pushTrackToPad (int trackIdx, int padIdx)
                                       + " is now editable in pad " + juce::String (padIdx + 1)
                                       + " - detach when done", false);
         });
+}
+
+//==============================================================================
+// Track edit (borrow-pad).  The matching pad N is borrowed as a temporary edit
+// instance; its original settings are saved first, so no pad is ever lost.
+// Apply commits the card back to the track and restores the pad; Cancel just
+// restores the pad.
+
+void MainComponent::enterTrackEdit (int trackIdx)
+{
+    if (trackIdx < 0 || trackIdx >= SeqPattern::kTracks) return;
+
+    auto& tr = seqPattern.tracks[(size_t) trackIdx];
+    if (! tr.sound.hasSound || tr.sound.settings.sampleFilePath.isEmpty())
+    {
+        sampleCard.showTrimToast ("Track " + juce::String (trackIdx + 1)
+                                  + " has no sample to edit", true);
+        return;
+    }
+
+    // Already editing another track?  Abandon that edit first (restores its pad).
+    if (trackEditIndex >= 0)
+        cancelTrackEdit();
+
+    // Save the borrowed pad so it can be restored afterwards.
+    trackEditPadBackup = padManager.padSettings[trackIdx];
+    trackEditIndex     = trackIdx;
+
+    // Load the track's sound into the matching pad (the temporary instance).
+    auto ps = tr.sound.settings;
+    ps.padIndex = trackIdx;
+    padManager.padSettings[trackIdx] = ps;
+
+    padSelectionSource = PadSelectionSource::Bank;
+    globalLoopColumn.clearSelection();
+    padManager.selectPad (trackIdx);
+
+    // Mark the borrowed pad visually: purple selection + red blinking border so it
+    // is obvious this pad is temporarily occupied as the track-edit instance.
+    padGrid.selectPadQuiet (trackIdx);
+    padGrid.setTrackEditPad (trackIdx);
+
+    const juce::File file (ps.sampleFilePath);
+    preloadPadEngineAsync (trackIdx, file, ps);
+    loadSampleFileAsync (file, /*autoPlay=*/false, /*resetZoom=*/true,
+                         /*deferTransients=*/false, padSettingsToSnapshot (ps));
+
+    // Point Prev/Next at the track sample's folder so the sample can be swapped
+    // in-place while editing (same lazy-scan behaviour as pad switching).
+    currentFolder = file.getParentDirectory();
+    {
+        juce::ScopedWriteLock wlock (folderLock);
+        folderAudioFiles.clear();
+    }
+    currentFileIndex = -1;
+
+    // Linked for the duration of the edit, so card edits flow back to the track.
+    tr.sound.linked = true;
+
+    sampleCard.setTrackEditMode (true, trackIdx);
+    refreshSeqTempoUI ();
+    sampleCard.refreshSequencer ();
+    markKitDirty ();
+}
+
+void MainComponent::applyTrackEdit ()
+{
+    if (trackEditIndex < 0) return;
+    const int trackIdx = trackEditIndex;
+
+    // Capture the card's final state into the borrowed pad settings.
+    captureSampleCardToPadSettings (trackIdx);
+
+    auto& tr        = seqPattern.tracks[(size_t) trackIdx];
+    auto& padEngine = padManager.getEngine (trackIdx);
+
+    tr.sound.settings   = padManager.padSettings[trackIdx];
+    tr.sound.settings.savedPatterns.clear();
+    tr.sound.settings.midiDevice.clear();
+    tr.sound.settings.zoomLevel          = 1.0;
+    tr.sound.settings.zoomScrollPosition = 0.0f;
+    tr.sound.settings.activeTab          = 0;
+    tr.sound.sampleRate = padEngine.getSelectedSampleRate();
+    tr.sound.audio      = padEngine.getSelectedAudioData();
+    tr.sound.hasSound   = (tr.sound.audio != nullptr);
+    tr.sound.linked     = false;
+
+    seqEngine.setTrackSound (trackIdx, tr.sound);
+
+    sampleCard.setTrackEditMode (false, 0);
+    restoreBorrowedTrackPad ();
+
+    sampleCard.refreshSequencer ();
+    publishSeqPattern ();
+    markKitDirty ();
+
+    sampleCard.showTrimToast ("Track " + juce::String (trackIdx + 1) + " updated", false);
+}
+
+void MainComponent::cancelTrackEdit ()
+{
+    if (trackEditIndex < 0) return;
+    sampleCard.setTrackEditMode (false, 0);
+    restoreBorrowedTrackPad ();
+}
+
+void MainComponent::restoreBorrowedTrackPad ()
+{
+    if (trackEditIndex < 0) return;
+    const int padIdx = trackEditIndex;
+    trackEditIndex   = -1;
+
+    const auto backup = trackEditPadBackup;
+    padManager.padSettings[padIdx] = backup;
+    padManager.padSettings[padIdx].padIndex = padIdx;
+
+    padSelectionSource = PadSelectionSource::Bank;
+    globalLoopColumn.clearSelection();
+    padManager.selectPad (padIdx);
+
+    // Stop the red blink and keep the restored pad selected.
+    padGrid.clearTrackEditPad ();
+    padGrid.selectPadQuiet (padIdx);
+
+    if (backup.sampleFilePath.isNotEmpty())
+    {
+        const juce::File file (backup.sampleFilePath);
+        preloadPadEngineAsync (padIdx, file, backup);
+        loadSampleFileAsync (file, /*autoPlay=*/false, /*resetZoom=*/true,
+                             /*deferTransients=*/false, padSettingsToSnapshot (backup));
+    }
+    else
+    {
+        // The borrowed pad was empty: clear its engine and show the empty state.
+        auto& engine = padManager.getEngine (padIdx);
+        engine.muteOutput.store (true);
+        engine.clearActiveSoundFlags ();
+        engine.forceStopAllVoices ();
+        engine.clearSoundsAndVoices ();
+        engine.allNotesOff (0, false);
+        {
+            juce::ScopedLock lock (engine.sampleLock);
+            engine.samples.clear ();
+            engine.selectedSampleIndex = 0;
+        }
+        engine.clearPeakCache ();
+        engine.muteOutput.store (false);
+        padGrid.setPadSampleName (padIdx, {});
+        sampleCard.updateUIFromSettings (backup);
+        sampleCard.setEmptyState (true);
+    }
 }
 
 void MainComponent::eraseSequencerHitsAction()
@@ -7216,7 +7399,7 @@ void MainComponent::activateMnFreezeForPad(int padIdx, bool nowActive, float vel
     }
 }
 
-void MainComponent::handleMidiLearn(int noteNumber)
+void MainComponent::handleMidiLearn(int noteNumber, int channel)
 {
     // Runs on the message thread (dispatched via callAsync in handleIncomingMidiMessage).
     // ALL work here is message-thread-safe.
@@ -7224,6 +7407,11 @@ void MainComponent::handleMidiLearn(int noteNumber)
 
     if (!isLearningMode)
         return;
+
+    // Apply the learned channel too.  The routing gate and the per-pad MIDI gate
+    // both match on note AND channel, so a sensor on a non-default channel would
+    // otherwise be learned with the wrong channel and never re-trigger this pad.
+    sampleCard.setMidiChannel (channel, /*notify=*/true);
 
     // Reassignment rule: whichever pad has its Learn button active keeps the new
     // note.  If another pad already owns this note, that pad loses the assignment
@@ -7240,19 +7428,20 @@ void MainComponent::handleMidiLearn(int noteNumber)
         if (ps.midiNote != noteNumber)
             continue;
 
+        // Same note on a different (non-omni) channel is a different assignment.
+        if (ps.midiChannel != 0 && ps.midiChannel != channel)
+            continue;
+
         // Clear the MIDI routing assignment (note + channel).
         ps.midiNote    = -1;
         ps.midiChannel = -1;
 
-        // Drop this pad's synth sounds so it no longer sounds on that note.
-        // The decoded sample stays in RAM for a later re-learn / re-assignment.
+        // Stop any note this pad is currently holding (it no longer owns this
+        // note), but KEEP its sample + sounds so it stays tappable on screen.
+        // The per-pad MIDI gate in PadManager::renderNextBlock stops it from
+        // answering the stolen note over MIDI.
         if (padManager.hasEngine(i))
-        {
-            auto& engine = padManager.getEngine(i);
-            engine.clearActiveSoundFlags();
-            engine.forceStopAllVoices();
-            engine.clearSoundsAndVoices();
-        }
+            padManager.getEngine(i).forceStopAllVoices();
 
         // MNFreeze intercept keys off the same note — detach it too.
         padMnFreeze[i].note.store(-1, std::memory_order_relaxed);

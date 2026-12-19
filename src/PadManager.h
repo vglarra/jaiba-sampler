@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <array>
 #include <memory>
@@ -95,8 +95,34 @@ public:
             if (e == nullptr)         continue;
             if (e->muteOutput.load()) continue;
 
-            // Future: per-pad MIDI note/channel filter here.
-            e->renderNextBlock(outputBuffer, midiMessages, startSample, numSamples);
+            // Per-pad MIDI gate: a pad only reacts to its own assigned note /
+            // channel.  A pad with no assignment (midiNote < 0) gets no notes,
+            // so a note stolen by MIDI-learn reassignment can no longer leak
+            // into this pad's synth (which still holds the sample for tapping).
+            const auto& ps = padSettings[padIdx];
+            padMidiScratch.clear();
+
+            const bool assigned = (ps.midiNote >= 0 && ps.midiChannel >= 0);
+
+            for (const auto& meta : midiMessages)
+            {
+                const auto m = meta.getMessage();
+                if (m.isNoteOnOrOff())
+                {
+                    if (assigned
+                        && m.getNoteNumber() == ps.midiNote
+                        && (ps.midiChannel == 0 || ps.midiChannel == m.getChannel()))
+                        padMidiScratch.addEvent (m, meta.samplePosition);
+                }
+                else
+                {
+                    // Non-note events (CC / aftertouch / pitch bend) still reach
+                    // every pad, preserving the previous behaviour.
+                    padMidiScratch.addEvent (m, meta.samplePosition);
+                }
+            }
+
+            e->renderNextBlock(outputBuffer, padMidiScratch, startSample, numSamples);
         }
 
         // Global loop pads — rendered with an empty MIDI buffer since their note-on
@@ -296,6 +322,9 @@ private:
     // Cached audio device params for lazily-created engines.
     int    lastBlockSize  = 0;
     double lastSampleRate = 0.0;
+
+    // Reused per-pad scratch buffer for the note filter in renderNextBlock.
+    juce::MidiBuffer padMidiScratch;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PadManager)
 };
