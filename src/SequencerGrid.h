@@ -63,13 +63,24 @@ public:
     static constexpr int kStepW    = 26;
     static constexpr int kToolbarH = 40;   // per row; there are two (touch sized, +20%)
 
+    // Grid zoom: a view scale that widens/narrows each step in pixels.  Zooming in
+    // gives finer mouse precision for attack/release edits; the snap combo decides
+    // how fine the grid subdivisions are.  Zoom is a view preference, not pattern data.
+    static constexpr float kMinZoom = 0.5f;
+    static constexpr float kMaxZoom = 8.0f;
+    float gridZoom = 1.0f;
+
+    /** Current step width in pixels (= kStepW × zoom). */
+    int stepW() const { return juce::jmax (4, juce::roundToInt ((float) kStepW * gridZoom)); }
+    void setZoom (float z);
+
     // Row-header column split (within kHeaderW).
     static constexpr int kNumW   = 22;
     static constexpr int kVolW   = 36;
     static constexpr int kPanW   = 34;
-    static constexpr int kSoloW  = 18;
-    static constexpr int kMuteW  = 18;
-    static constexpr int kMenuW  = 22;   // "⋯" per-row menu (touch-friendly)
+    static constexpr int kSoloW  = 26;
+    static constexpr int kMuteW  = 26;
+    static constexpr int kMenuW  = 26;   // "O" options per-row menu (touch-friendly)
 
     //==========================================================================
     // Fired whenever the pattern is edited (MainComponent marks the kit dirty).
@@ -175,15 +186,20 @@ private:
     //==========================================================================
     // The scrolling grid of steps.
     class GridCanvas : public juce::Component,
+                       public juce::SettableTooltipClient,
                        private juce::Timer
     {
     public:
         SeqPattern* pattern = nullptr;
         int rowH = kRowHDefault;      // set by SeqControlPanel::resized()
         bool editable = true;         // Arrange mode and unlocked
+        float zoom = 1.0f;            // mirrors SeqControlPanel::gridZoom
         std::function<void()> onEdited;
         std::function<void (int)> onAudition;      // press: start previewing
         std::function<void (int)> onAuditionEnd;   // release: stop
+
+        /** Step width in pixels (= kStepW × zoom). */
+        int stepW() const { return juce::jmax (4, juce::roundToInt ((float) kStepW * zoom)); }
 
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override;
@@ -215,12 +231,20 @@ private:
 
         int auditionRow = -1;   // track currently previewing (mouse held)
 
-        // Velocity drag state.
-        int   pressRow    = -1;
-        int   pressTick   = -1;
-        float pressVel    = SequencerVelocity::kDefault;
-        int   pressY      = 0;
-        bool  velDragging = false;
+        // Drag state.  Vertical drag edits velocity; horizontal drag moves one of
+        // the note's two edges — the left half moves the attack (note-on), the
+        // right half moves the release (note-off).  The hit is tracked by index so
+        // it stays stable even while its tick moves.
+        int    pressRow      = -1;
+        int    pressHitIndex = -1;
+        int    pressTick     = -1;    // note-on tick at press
+        int    pressEndTick  = 0;     // note-off tick at press
+        float  pressVel      = SequencerVelocity::kDefault;
+        int    pressX        = 0;
+        int    pressY        = 0;
+        bool   velDragging   = false;
+        bool   edgeDragging  = false;  // horizontal drag active
+        bool   dragStartEdge = false;  // true = attack (left half), false = release (right half)
 
         // Legacy deferred-erase state (unused since the gesture rules changed:
         // a single tap keeps the hit, a double-tap deletes it, a drag edits
@@ -236,6 +260,7 @@ private:
 
         void timerCallback() override;
         std::vector<SeqHit>::iterator findHit (int row, int tick);
+        std::vector<SeqHit>::iterator hitAt   (int row, int tick);   // tick inside the note's bar
     };
 
     //==========================================================================
@@ -279,6 +304,9 @@ private:
     public:
         SeqPattern* pattern = nullptr;
         int scrollX = 0;
+        float zoom = 1.0f;   // mirrors SeqControlPanel::gridZoom
+
+        int stepW() const { return juce::jmax (4, juce::roundToInt ((float) kStepW * zoom)); }
 
         void paint (juce::Graphics& g) override;
     };
@@ -376,6 +404,17 @@ private:
     juce::TextButton clearButton { "Reset" };
     juce::TextButton maxButton   { "Max" };
 
+    // Grid zoom — widen/narrow each step.  Double-click the readout to reset to 1x.
+    class ZoomLabel : public juce::Label
+    {
+    public:
+        std::function<void()> onReset;
+        void mouseDoubleClick (const juce::MouseEvent&) override { if (onReset) onReset(); }
+    };
+    juce::TextButton zoomOutButton { "-" };
+    juce::TextButton zoomInButton  { "+" };
+    ZoomLabel        zoomLabel;
+
     /** The time signatures offered, in menu order. */
     static juce::StringArray timeSigChoices()
     {
@@ -468,18 +507,40 @@ inline SeqControlPanel::SeqControlPanel()
     };
     addAndMakeVisible (maxButton);
 
+    // ---- Grid zoom ----
+    styleBtn (zoomOutButton, juce::Colour (0xFF3A6A9A));
+    styleBtn (zoomInButton,  juce::Colour (0xFF3A6A9A));
+    zoomOutButton.setTooltip ("Zoom out (wider view, coarser pixels)");
+    zoomInButton .setTooltip ("Zoom in (finer pixels for precise attack/release edits)");
+    zoomOutButton.onClick = [this] { setZoom (gridZoom * 0.5f); };
+    zoomInButton .onClick = [this] { setZoom (gridZoom * 2.0f); };
+
+    zoomLabel.setJustificationType (juce::Justification::centred);
+    zoomLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+    zoomLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF2A2A2A));
+    zoomLabel.setColour (juce::Label::outlineColourId,    juce::Colour (0xFF555555));
+    zoomLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFFCECECE));
+    zoomLabel.setText (juce::String (gridZoom, 1) + "x", juce::dontSendNotification);
+    zoomLabel.setTooltip ("Grid zoom — double-click to reset to 1x");
+    zoomLabel.onReset = [this] { setZoom (1.0f); };
+
+    addAndMakeVisible (zoomOutButton);
+    addAndMakeVisible (zoomInButton);
+    addAndMakeVisible (zoomLabel);
+
     // ---- Snap ----
     snapBox.setTooltip ("Grid resolution");
     snapBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
     snapBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
     snapBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF555555));
     snapBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF888888));
-    for (int i = 0; i <= (int) SeqSnap::Free; ++i)
-        snapBox.addItem (seqSnapName ((SeqSnap) i), i + 1);
+    for (const auto s : seqSnapOrder())
+        snapBox.addItem (seqSnapName (s), (int) s + 1);
     snapBox.onChange = [this]
     {
         if (pattern == nullptr) return;
-        pattern->snap = (SeqSnap) juce::jlimit (0, (int) SeqSnap::Free, snapBox.getSelectedId() - 1);
+        pattern->snap = (SeqSnap) juce::jlimit (0, (int) SeqSnap::TwoHundredFiftySixth,
+                                                snapBox.getSelectedId() - 1);
         notifyEdited();
         resized();          // step count changed
         gridCanvas.repaint();
@@ -711,6 +772,9 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Grid ----
     gridCanvas.pattern = nullptr;
+    gridCanvas.setTooltip ("Click an empty step to add a hit.  Drag up/down = velocity.  "
+                           "Drag the left half = attack (note-on), the right half = release "
+                           "(note-off).  Double-tap or right-click = delete.");
     gridCanvas.onEdited = [this] { notifyEdited(); };
     gridCanvas.onAudition = [this] (int row) { if (onAuditionTrack) onAuditionTrack (row); };
     gridCanvas.onAuditionEnd = [this] (int row) { if (onAuditionEndTrack) onAuditionEndTrack (row); };
@@ -724,7 +788,7 @@ inline SeqControlPanel::SeqControlPanel()
 
     gridViewport.setViewedComponent (&gridCanvas, false);
     gridViewport.setScrollBarsShown (true, true);
-    gridViewport.setScrollBarThickness (16);   // finger-friendly vertical/horizontal bar
+    gridViewport.setScrollBarThickness (28);   // thick, finger-friendly vertical/horizontal bar
     gridViewport.setScrollOnDragEnabled (false);
     gridViewport.onScrolled = [this] (int x, int y)
     {
@@ -928,9 +992,9 @@ inline void SeqControlPanel::GridCanvas::setPlayheadTicks (double ticks)
 
     // Repaint only the columns that change, not the whole grid.
     const int h = getHeight();
-    if (playheadColumn >= 0) repaint (playheadColumn * kStepW, 0, kStepW, h);
+    if (playheadColumn >= 0) repaint (playheadColumn * stepW(), 0, stepW(), h);
     playheadColumn = col;
-    if (playheadColumn >= 0) repaint (playheadColumn * kStepW, 0, kStepW, h);
+    if (playheadColumn >= 0) repaint (playheadColumn * stepW(), 0, stepW(), h);
 }
 
 inline void SeqControlPanel::setTimeSig (int numerator, int denominator)
@@ -1003,9 +1067,28 @@ inline void SeqControlPanel::notifyEdited()
 }
 
 //==============================================================================
+inline void SeqControlPanel::setZoom (float z)
+{
+    gridZoom = juce::jlimit (kMinZoom, kMaxZoom, z);
+
+    gridCanvas.zoom = gridZoom;
+    ruler.zoom      = gridZoom;
+
+    zoomLabel.setText (juce::String (gridZoom, 1) + "x", juce::dontSendNotification);
+
+    resized();               // step width changed → recompute content size + scroll
+    gridCanvas.repaint();
+    ruler.repaint();
+}
+
+//==============================================================================
 inline void SeqControlPanel::resized()
 {
     auto area = getLocalBounds();
+
+    // Keep the grid and ruler's step width in step with the panel's zoom.
+    gridCanvas.zoom = gridZoom;
+    ruler.zoom      = gridZoom;
 
     // ---- Row 1: transport + levels ----
     {
@@ -1053,6 +1136,12 @@ inline void SeqControlPanel::resized()
         modeButton.setBounds (bar.removeFromLeft (74).reduced (1));
         bar.removeFromLeft (4);
         lockButton.setBounds (bar.removeFromLeft (52).reduced (1));
+        bar.removeFromLeft (10);
+        zoomLabel    .setBounds (bar.removeFromRight (54).reduced (0, 5));
+        bar.removeFromRight (2);
+        zoomInButton .setBounds (bar.removeFromRight (30).reduced (1));
+        bar.removeFromRight (2);
+        zoomOutButton.setBounds (bar.removeFromRight (30).reduced (1));
     }
 
     area.removeFromTop (4);   // same margin underneath the pattern row
@@ -1073,7 +1162,7 @@ inline void SeqControlPanel::resized()
     // rows grow when the window does.  Reserve the horizontal scrollbar's height
     // when the pattern is wider than the viewport, so its arrival cannot push a
     // vertical scrollbar in as well.
-    const int contentW = juce::jmax (1, gridCanvas.visibleSteps()) * kStepW;
+    const int contentW = juce::jmax (1, gridCanvas.visibleSteps()) * stepW();
     const int sbH      = gridViewport.getScrollBarThickness();
     const int availH   = juce::jmax (1, area.getHeight())
                        - SequencerLayout::scrollbarReserve (contentW, area.getWidth(), sbH);
@@ -1102,7 +1191,7 @@ inline void SeqControlPanel::paint (juce::Graphics& g)
 inline int SeqControlPanel::GridCanvas::stepAt (int x) const
 {
     if (pattern == nullptr || x < 0) return -1;
-    const int s = x / kStepW;
+    const int s = x / stepW();
     return (s >= 0 && s < pattern->totalSteps()) ? s : -1;
 }
 
@@ -1121,8 +1210,9 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     const int shown  = juce::jmax (steps, visibleSteps());
     const int tps    = juce::jmax (1, pattern->ticksPerStep());
     const int spb    = juce::jmax (1, pattern->stepsPerBar());
-    const int width  = shown * kStepW;
-    const int loopW  = steps * kStepW;
+    const int sw     = stepW();
+    const int width  = shown * sw;
+    const int loopW  = steps * sw;
     const int height = SeqPattern::kTracks * rowH;
 
     g.fillAll (juce::Colour (0xFF1B1B1B));
@@ -1145,31 +1235,61 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
         for (const auto& h : tr.hits)
         {
             if (h.tick < 0) continue;
-            const int s = h.tick / tps;
-            if (s < 0 || s >= shown) continue;
+
+            // A hit is drawn as a bar from its note-on to its note-off.  The gate
+            // is stored in ticks; 0 means "one step" (the pre-gate default), so a
+            // freshly clicked hit still reads as a single cell.
+            const float pxPerTick = (float) sw / (float) tps;
+            const int   gateTicks = (h.gate > 0) ? h.gate : tps;
+            const float startX    = (float) h.tick * pxPerTick;
+            const float endX      = (float) (h.tick + gateTicks) * pxPerTick;
+
+            if (endX <= 0.0f || startX >= (float) width) continue;
 
             const float v = juce::jlimit (0.0f, 1.0f, h.velocity);
             const float bright = 0.35f + 0.65f * v;
             auto col = juce::Colour (0xFF00CF7F).withMultipliedBrightness (bright);
             if (tr.mute) col = col.withSaturation (0.15f);
 
-            const auto cell = juce::Rectangle<float> (
-                (float) (s * kStepW + 1), (float) (y + 1),
-                (float) (kStepW - 2), (float) (rowH - 2));
+            const float drawStart = juce::jmax (0.0f, startX);
+            const float drawEnd   = juce::jmin ((float) width, endX);
+            const float barLeft   = drawStart + 1.0f;
+            const float barRight  = drawEnd   - 1.0f;
+            if (barRight - barLeft < 1.0f) continue;
 
-            if (s < steps)
+            const bool insideLoop = startX < (float) loopW;
+
+            if (insideLoop)
             {
+                // Bright head = the note-on step; dimmer tail = the held length.
+                const float headRight = juce::jmin (barRight,
+                                                    drawStart + (float) sw - 1.0f);
+
                 g.setColour (col);
-                g.fillRoundedRectangle (cell, 2.0f);
+                g.fillRoundedRectangle (juce::Rectangle<float> (barLeft, (float) (y + 1),
+                                                                headRight - barLeft, (float) (rowH - 2)),
+                                        2.0f);
+
+                if (headRight < barRight)
+                {
+                    g.setColour (col.withAlpha (0.55f));
+                    g.fillRoundedRectangle (juce::Rectangle<float> (headRight, (float) (y + 1),
+                                                                    barRight - headRight, (float) (rowH - 2)),
+                                            2.0f);
+                }
             }
             else
             {
                 // Outside the loop: hollow and dim, so it cannot be mistaken for a
                 // note that is playing.  Switching the signature back revives it.
                 g.setColour (col.withAlpha (0.28f));
-                g.fillRoundedRectangle (cell, 2.0f);
+                g.fillRoundedRectangle (juce::Rectangle<float> (barLeft, (float) (y + 1),
+                                                                barRight - barLeft, (float) (rowH - 2)),
+                                        2.0f);
                 g.setColour (col.withAlpha (0.70f));
-                g.drawRoundedRectangle (cell, 2.0f, 1.0f);
+                g.drawRoundedRectangle (juce::Rectangle<float> (barLeft, (float) (y + 1),
+                                                                barRight - barLeft, (float) (rowH - 2)),
+                                        2.0f, 1.0f);
             }
         }
     }
@@ -1177,7 +1297,7 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     // Vertical lines: bar (bright), beat (medium).
     for (int s = 0; s <= shown; ++s)
     {
-        const int x = s * kStepW;
+        const int x = s * sw;
         const bool isBar  = (s % spb) == 0;
         const bool isBeat = (s % juce::jmax (1, spb / 4)) == 0;
 
@@ -1204,9 +1324,9 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     // Playhead column (drawn last so it reads over the cells).
     if (playheadColumn >= 0 && playheadColumn < steps)
     {
-        const int x = playheadColumn * kStepW;
+        const int x = playheadColumn * sw;
         g.setColour (juce::Colour (0x33FFFFFF));
-        g.fillRect (x, 0, kStepW, height);
+        g.fillRect (x, 0, sw, height);
         g.setColour (juce::Colour (0xAAFFFFFF));
         g.drawVerticalLine (x, 0.0f, (float) height);
     }
@@ -1228,12 +1348,12 @@ inline void SeqControlPanel::GridCanvas::mouseDown (const juce::MouseEvent& e)
         onAudition (row);
     }
 
-    const int tps   = juce::jmax (1, pattern->ticksPerStep());
-    const int tick0 = step * tps;
+    const int tps       = juce::jmax (1, pattern->ticksPerStep());
+    const int tick0     = step * tps;
+    const int clickTick = (int) std::llround ((double) e.x * (double) tps / (double) stepW());
 
     auto& hits = pattern->tracks[row].hits;
-    auto it = std::find_if (hits.begin(), hits.end(), [tick0, tps] (const SeqHit& h)
-                            { return h.tick >= tick0 && h.tick < tick0 + tps; });
+    auto it = hitAt (row, clickTick);
 
     if (! editable) return;   // Live mode, or Locked: the pattern is read-only
 
@@ -1250,13 +1370,27 @@ inline void SeqControlPanel::GridCanvas::mouseDown (const juce::MouseEvent& e)
 
     if (it != hits.end())
     {
-        // Pressing an existing hit arms a velocity drag.  It is only erased if the
-        // press turns out to be a plain click (see mouseUp).
-        pressRow    = row;
-        pressTick   = it->tick;
-        pressVel    = it->velocity;
-        pressY      = e.getPosition().y;
-        velDragging = false;
+        // Pressing an existing hit arms a velocity drag (vertical) and an
+        // attack/release drag (horizontal).  The half of the bar touched decides
+        // which edge moves.  It is only erased if the press turns out to be a
+        // plain click (see mouseUp).
+        const int gateTicks = (it->gate > 0) ? it->gate : tps;
+        const int endTick   = it->tick + gateTicks;
+
+        const float pxPerTick = (float) stepW() / (float) tps;
+        const float startPx   = (float) it->tick * pxPerTick;
+        const float endPx     = (float) endTick  * pxPerTick;
+
+        pressRow      = row;
+        pressHitIndex = (int) (it - hits.begin());
+        pressTick     = it->tick;
+        pressEndTick  = endTick;
+        pressVel      = it->velocity;
+        pressX        = e.getPosition().x;
+        pressY        = e.getPosition().y;
+        velDragging   = false;
+        edgeDragging  = false;
+        dragStartEdge = (float) e.getPosition().x < (startPx + endPx) * 0.5f;
         return;
     }
 
@@ -1276,23 +1410,76 @@ inline std::vector<SeqHit>::iterator SeqControlPanel::GridCanvas::findHit (int r
                          [tick] (const SeqHit& h) { return h.tick == tick; });
 }
 
+// Find the hit whose bar covers `tick` -- a hit's bar runs from its note-on to its
+// note-off, so clicking anywhere on a multi-step note selects it (not just the
+// first step, which is where the note-on lives).
+inline std::vector<SeqHit>::iterator SeqControlPanel::GridCanvas::hitAt (int row, int tick)
+{
+    auto& hits = pattern->tracks[row].hits;
+    const int tps = juce::jmax (1, pattern->ticksPerStep());
+
+    return std::find_if (hits.begin(), hits.end(), [tick, tps] (const SeqHit& h)
+    {
+        const int gate = (h.gate > 0) ? h.gate : tps;
+        return tick >= h.tick && tick < h.tick + gate;
+    });
+}
+
 inline void SeqControlPanel::GridCanvas::mouseDrag (const juce::MouseEvent& e)
 {
     if (pattern == nullptr || pressRow < 0 || ! editable) return;
 
     const int dy = pressY - e.getPosition().y;
+    const int dx = e.getPosition().x - pressX;
 
     // A few pixels of slack, so the wobble inside a double-click is not a drag.
-    if (! velDragging && std::abs (dy) < 3) return;
-    velDragging = true;
+    if (! velDragging  && std::abs (dy) >= 3) velDragging  = true;
+    if (! edgeDragging && std::abs (dx) >= 3) edgeDragging = true;
+
+    if (! velDragging && ! edgeDragging) return;
 
     // Cancel any pending erase: this press is an edit, not a click.
     pendingRemoveRow = -1;
 
-    auto it = findHit (pressRow, pressTick);
-    if (it == pattern->tracks[pressRow].hits.end()) return;
+    auto& hits = pattern->tracks[pressRow].hits;
+    if (pressHitIndex < 0 || pressHitIndex >= (int) hits.size()) return;
+    auto& hit = hits[(size_t) pressHitIndex];
 
-    it->velocity = SequencerVelocity::fromDrag (pressVel, dy, e.mods.isShiftDown());
+    if (velDragging)
+        hit.velocity = SequencerVelocity::fromDrag (pressVel, dy, e.mods.isShiftDown());
+
+    if (edgeDragging)
+    {
+        // Horizontal drag moves one edge.  Grid snap rounds the moving edge to a
+        // step boundary; Free mode leaves it raw.  The note can never collapse to
+        // zero length: it keeps at least one step (grid) / one tick (Free).
+        const int    tps        = juce::jmax (1, pattern->ticksPerStep());
+        const double deltaSteps = (double) dx / (double) stepW();
+        const int    minGate    = (pattern->snap != SeqSnap::Free) ? tps : 1;
+        const int    maxGate    = juce::jmax (minGate, pattern->totalTicks());
+
+        if (dragStartEdge)
+        {
+            // Attack: move the note-on, keep the note-off fixed.
+            int start = (int) std::llround ((double) pressTick + deltaSteps * (double) tps);
+            if (pattern->snap != SeqSnap::Free)
+                start = pattern->snapTick (start);
+
+            start   = juce::jlimit (0, juce::jmax (0, pressEndTick - minGate), start);
+            hit.tick = start;
+            hit.gate = pressEndTick - start;
+        }
+        else
+        {
+            // Release: move the note-off, keep the note-on fixed.
+            int end = (int) std::llround ((double) pressEndTick + deltaSteps * (double) tps);
+            if (pattern->snap != SeqSnap::Free)
+                end = pattern->snapTick (end);
+
+            end      = juce::jlimit (pressTick + minGate, pressTick + maxGate, end);
+            hit.gate = end - pressTick;
+        }
+    }
 
     repaint();
     if (onEdited) onEdited();
@@ -1315,10 +1502,11 @@ inline void SeqControlPanel::GridCanvas::mouseUp (const juce::MouseEvent& e)
         return;
     }
 
-    if (! velDragging)
+    if (! velDragging && ! edgeDragging)
     {
         // A single tap on an existing hit leaves it alone.  A second quick tap on
-        // the same cell deletes it; dragging (velocity edit) is handled above.
+        // the same cell deletes it; dragging (velocity / attack / release edit) is
+        // handled above.
         const auto now = juce::Time::currentTimeMillis();
         const auto timeout = (juce::int64) juce::jmax (250, juce::MouseEvent::getDoubleClickTimeout());
 
@@ -1349,6 +1537,16 @@ inline void SeqControlPanel::GridCanvas::mouseUp (const juce::MouseEvent& e)
     }
     else
     {
+        // An attack edit moved the note-on, so re-sort by tick to keep the track
+        // ordered (the hit was tracked by index during the drag, so this runs on
+        // release only, once the drag is over).
+        if (edgeDragging && dragStartEdge && pressRow >= 0)
+        {
+            auto& hs = pattern->tracks[pressRow].hits;
+            std::sort (hs.begin(), hs.end(),
+                       [] (const SeqHit& a, const SeqHit& b) { return a.tick < b.tick; });
+        }
+
         lastTapRow  = -1;
         lastTapTick = -1;
         lastTapMs   = 0;
@@ -1357,8 +1555,11 @@ inline void SeqControlPanel::GridCanvas::mouseUp (const juce::MouseEvent& e)
     pendingRemoveRow  = -1;
     pendingRemoveTick = -1;
 
-    pressRow    = -1;
-    velDragging = false;
+    pressRow      = -1;
+    pressHitIndex = -1;
+    velDragging   = false;
+    edgeDragging  = false;
+    dragStartEdge = false;
 }
 
 inline void SeqControlPanel::GridCanvas::timerCallback()
@@ -1393,12 +1594,11 @@ inline void SeqControlPanel::GridCanvas::mouseDoubleClick (const juce::MouseEven
     const int step = stepAt (e.x);
     if (row < 0 || step < 0) return;
 
-    const int tps   = juce::jmax (1, pattern->ticksPerStep());
-    const int tick0 = step * tps;
+    const int tps       = juce::jmax (1, pattern->ticksPerStep());
+    const int clickTick = (int) std::llround ((double) e.x * (double) tps / (double) stepW());
 
     auto& hits = pattern->tracks[row].hits;
-    auto it = std::find_if (hits.begin(), hits.end(), [tick0, tps] (const SeqHit& h)
-                            { return h.tick >= tick0 && h.tick < tick0 + tps; });
+    auto it = hitAt (row, clickTick);
     if (it == hits.end()) return;
 
     hits.erase (it);
@@ -1514,13 +1714,13 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
         g.drawText ("M", juce::Rectangle<int> (muteX, y, kMuteW, rowH),
                     juce::Justification::centred, false);
 
-        // Per-row menu ("⋯") — opens the track context menu with one tap.
+        // Per-row options ("O") — opens the track context menu with one tap.
         const int menuX = w - kMenuW;
         g.setColour (juce::Colour (0xFF242424));
         g.fillRect (menuX + 1, y + 2, kMenuW - 3, rowH - 4);
         g.setColour (juce::Colour (0xFFCECECE));
         g.setFont (nameFont);
-        g.drawText ("\xe2\x8b\xaf", juce::Rectangle<int> (menuX, y, kMenuW, rowH),
+        g.drawText ("O", juce::Rectangle<int> (menuX, y, kMenuW, rowH),
                     juce::Justification::centred, false);
 
         g.setColour (juce::Colour (0xFF2E2E2E));
@@ -1691,13 +1891,14 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
                                                      steps + kMaxGhostSteps));
     const int spb   = juce::jmax (1, pattern->stepsPerBar());
     const int spBeat = juce::jmax (1, spb / 4);
+    const int sw    = stepW();
     const auto font = juce::Font (juce::FontOptions (9.0f, juce::Font::bold));
 
     // Overhang: stored notes that sit beyond the loop after a signature change.
     if (shown > steps)
     {
-        const int x0 = steps * kStepW - scrollX;
-        const int w  = (shown - steps) * kStepW;
+        const int x0 = steps * sw - scrollX;
+        const int w  = (shown - steps) * sw;
 
         g.setColour (juce::Colour (0xFF221703));
         g.fillRect (x0, 0, w, kRulerH);
@@ -1713,14 +1914,14 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
 
     for (int s = 0; s < shown; ++s)
     {
-        const int x = s * kStepW - scrollX;
-        if (x + kStepW < 0 || x > getWidth()) continue;
+        const int x = s * sw - scrollX;
+        if (x + sw < 0 || x > getWidth()) continue;
 
         if (s % spb == 0)
         {
             g.setColour (juce::Colour (0xFF8A8A8A));
             g.drawText (juce::String (s / spb + 1),
-                        juce::Rectangle<int> (x + 2, 0, kStepW * 2, kRulerH),
+                        juce::Rectangle<int> (x + 2, 0, sw * 2, kRulerH),
                         juce::Justification::centredLeft, false);
         }
         else if (s % spBeat == 0)

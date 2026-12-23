@@ -626,7 +626,9 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
         m.clear();
 
     // A step is a duration, and an audition gets one step's worth of gate too.
-    const int gateSamples = juce::jmax (1, (int) std::llround (
+    // A hit recorded with a real note-off keeps its own held length instead of the
+    // fixed step gate, so a gated sample rings for exactly as long as it was held.
+    const int defaultGateSamples = juce::jmax (1, (int) std::llround (
                                 (double) juce::jmax (1, snap != nullptr ? snap->ticksPerStep() : 240)
                                 / juce::jmax (1.0e-9, ticksPerSample)));
 
@@ -678,7 +680,12 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
                 int offset = (int) std::floor ((vTick - blockStart) / ticksPerSample);
                 offset = juce::jlimit (0, juce::jmax (0, numSamples - 1), offset);
 
-                triggerTrack (t, offset, h.velocity, gateSamples, numSamples);
+                const int gate = (h.gate > 0)
+                    ? juce::jmax (1, (int) std::llround ((double) h.gate
+                                                         / juce::jmax (1.0e-9, ticksPerSample)))
+                    : defaultGateSamples;
+
+                triggerTrack (t, offset, h.velocity, gate, numSamples);
             }
         }
     };

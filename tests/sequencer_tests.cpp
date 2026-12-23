@@ -370,6 +370,13 @@ int main()
 
         check (! SequencerCapture::addOrUpdateHit (hits, 480, 0.25f),
                "recording an identical value reports no change");
+
+        // A note-off refines the hit with the note's true held length.
+        check (SequencerCapture::addOrUpdateHit (hits, 480, 0.25f, 720),
+               "a note-off records the hit's held length");
+        check (hits[1].gate == 720, "the held length is stored in ticks");
+        check (! SequencerCapture::addOrUpdateHit (hits, 480, 0.25f, 720),
+               "an identical gate reports no change");
     }
 
     {
@@ -615,7 +622,7 @@ int main()
         p.sigDen = 8;
 
         p.tracks[0].hits.push_back ({ 0,   0.9f });
-        p.tracks[0].hits.push_back ({ 240, 0.4f });
+        p.tracks[0].hits.push_back ({ 240, 0.4f, 720 });
 
         p.tracks[3].sound.hasSound  = true;
         p.tracks[3].sound.sourcePad = 3;
@@ -646,6 +653,7 @@ int main()
         check (q.tracks[0].hits[1].tick == 240, "hit tick round-trips");
         check (near ((double) q.tracks[0].hits[1].velocity, 0.4, 1e-3),
                "hit velocity round-trips");
+        check (q.tracks[0].hits[1].gate == 720, "hit gate round-trips");
         check (q.tracks[3].sound.hasSound, "captured sound flag round-trips");
         check (q.tracks[3].sound.settings.sampleFilePath == "/tmp/kick.wav",
                "captured sample path round-trips");

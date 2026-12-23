@@ -140,6 +140,59 @@ MainComponent::MainComponent()
                 });
         }
 
+        // If a track edit is in progress, abandon it cleanly first: restore the
+        // borrowed pad's settings + reload its original sample in the background,
+        // and clear all edit indicators.  The borrowed pad's card state is NOT a
+        // real pad edit, so the outgoing capture/save below is skipped for it.
+        bool abandonedEdit = false;
+        if (trackEditIndex >= 0)
+        {
+            const int  borrowed = trackEditIndex;
+            const auto backup   = trackEditPadBackup;
+
+            padManager.padSettings[borrowed] = backup;
+            padManager.padSettings[borrowed].padIndex = borrowed;
+
+            if (backup.sampleFilePath.isNotEmpty())
+            {
+                const juce::File file (backup.sampleFilePath);
+                if (file.existsAsFile())
+                    preloadPadEngineAsync (borrowed, file, backup);
+            }
+            else
+            {
+                auto& eng = padManager.getEngine (borrowed);
+                eng.muteOutput.store (true);
+                eng.clearActiveSoundFlags ();
+                eng.forceStopAllVoices ();
+                eng.clearSoundsAndVoices ();
+                eng.allNotesOff (0, false);
+                {
+                    juce::ScopedLock lock (eng.sampleLock);
+                    eng.samples.clear ();
+                    eng.selectedSampleIndex = 0;
+                }
+                eng.clearPeakCache ();
+                eng.muteOutput.store (false);
+            }
+
+            // Also restore the track's original sound (undo any live sample /
+            // shape changes made while the edit was open).
+            seqPattern.tracks[(size_t) borrowed].sound = trackEditTrackBackup;
+            if (trackEditTrackBackup.hasSound && trackEditTrackBackup.audio != nullptr)
+                seqEngine.setTrackSound (borrowed, trackEditTrackBackup);
+            else
+                seqEngine.clearTrackSound (borrowed);
+
+            sampleCard.setTrackEditMode (false, 0);
+            padGrid.clearTrackEditPad ();
+            trackEditIndex = -1;
+            abandonedEdit  = true;
+
+            publishSeqPattern ();
+            sampleCard.refreshSequencer ();
+        }
+
         // ── Step 1: Capture outgoing pad state (in-memory, no disk flush) ──
         // MUST happen BEFORE padSelectionSource is changed.  When we were on a G pad,
         // captureSampleCardToPadSettings checks padSelectionSource==Global and routes to
@@ -147,8 +200,11 @@ MainComponent::MainComponent()
         // were switched to Bank first, that guard would miss and the G pad's SampleCard data
         // (midiNote=60, midiChannel=1 defaults) would be written into the outgoing kit pad,
         // corrupting its MIDI mapping.
-        captureSampleCardToPadSettings (padManager.selectedPadIndex);
-        saveOutgoingSampleState();
+        if (! abandonedEdit)
+        {
+            captureSampleCardToPadSettings (padManager.selectedPadIndex);
+            saveOutgoingSampleState();
+        }
 
         // Switching to a bank pad — deselect any active global pad slot.
         padSelectionSource = PadSelectionSource::Bank;
@@ -941,8 +997,19 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // Sample-accurate: the pool has already advanced its playhead to the end of
     // this block, so an event at offset i is (numSamples - i) samples back from it.
     // Only the timestamp is computed here; note -> pad happens on the message
-    // thread, which keeps padSettings out of the audio thread.
-    if (seqRecording.load (std::memory_order_relaxed) && seqEngine.isPlaying())
+    // thread, which keeps padSettings out of the audio thread.  A note-off is
+    // paired with its note-on (across blocks, via pendingSeqNotes) so each hit
+    // records how long it was actually held instead of always gating at one step.
+    const bool seqCaptureNow = seqRecording.load (std::memory_order_relaxed)
+                               && seqEngine.isPlaying();
+
+    if (! seqCaptureNow)
+    {
+        // Forget any held note-ons so a later session cannot pair a stale note-off
+        // with a note that is no longer being captured.
+        for (auto& p : pendingSeqNotes) p.active = false;
+    }
+    else
     {
         const double sr = pad().getSampleRate();
 
@@ -957,18 +1024,63 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
             for (const auto meta : midiMessages)
             {
-                const auto msg = meta.getMessage();
-                if (! msg.isNoteOn()) continue;
+                const auto msg  = meta.getMessage();
+                const int  note = msg.getNoteNumber();
+                const int  ch   = msg.getChannel();
+                const int  beforeEnd = bufferToFill.numSamples - meta.samplePosition;
 
-                SeqCaptureEvent ev;
-                ev.note     = msg.getNoteNumber();
-                ev.channel  = msg.getChannel();
-                ev.velocity = msg.getFloatVelocity();
-                ev.tick     = SequencerCapture::tickFor (
-                                  endT, bufferToFill.numSamples - meta.samplePosition,
-                                  tps, total);
+                if (msg.isNoteOn())
+                {
+                    const int tick = SequencerCapture::tickFor (endT, beforeEnd, tps, total);
 
-                pushSeqCapture (ev);
+                    // Remember the note-on so its note-off (possibly in a later
+                    // block) can measure the held length.  A retrigger before the
+                    // note-off simply overwrites the slot.
+                    PendingSeqNote* slot = nullptr;
+                    for (auto& p : pendingSeqNotes)
+                        if (p.active && p.note == note && p.channel == ch) { slot = &p; break; }
+                    if (slot == nullptr)
+                        for (auto& p : pendingSeqNotes)
+                            if (! p.active) { slot = &p; break; }
+
+                    if (slot != nullptr)
+                    {
+                        slot->note     = note;
+                        slot->channel  = ch;
+                        slot->tick     = tick;
+                        slot->velocity = msg.getFloatVelocity();
+                        slot->active   = true;
+                    }
+
+                    SeqCaptureEvent ev;
+                    ev.note     = note;
+                    ev.channel  = ch;
+                    ev.tick     = tick;
+                    ev.velocity = msg.getFloatVelocity();
+                    ev.gate     = 0;   // unknown until the note is released
+                    pushSeqCapture (ev);
+                }
+                else if (msg.isNoteOff())
+                {
+                    PendingSeqNote* slot = nullptr;
+                    for (auto& p : pendingSeqNotes)
+                        if (p.active && p.note == note && p.channel == ch) { slot = &p; break; }
+                    if (slot == nullptr) continue;   // no captured note-on to pair with
+
+                    const int offTick = SequencerCapture::tickFor (endT, beforeEnd, tps, total);
+                    int gate = offTick - slot->tick;
+                    if (gate <= 0) gate += total;    // held across the loop wrap
+
+                    SeqCaptureEvent ev;
+                    ev.note     = note;
+                    ev.channel  = ch;
+                    ev.tick     = slot->tick;        // pair with the note-on's hit
+                    ev.velocity = slot->velocity;
+                    ev.gate     = juce::jmax (1, gate);
+                    pushSeqCapture (ev);
+
+                    slot->active = false;
+                }
             }
         }
     }
@@ -4386,6 +4498,10 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
             file.getFullPathName();
         padGrid.setPadSampleName(padManager.selectedPadIndex, file.getFileName());
 
+        // If this load is the borrowed pad during a track edit, push the new
+        // sample into the track immediately so the playing sequence updates.
+        if (trackEditIndex >= 0 && padManager.selectedPadIndex == trackEditIndex)
+            refreshTrackEditSound ();
 
         // Optional preview note
         if (autoPlay)
@@ -5784,7 +5900,8 @@ void MainComponent::drainSeqCapture()
 
         if (SequencerCapture::addOrUpdateHit (seqPattern.tracks[(size_t) pad].hits, tick,
                                               juce::jlimit (SequencerVelocity::kMin, 1.0f,
-                                                            ev.velocity)))
+                                                            ev.velocity),
+                                              ev.gate))
             changed = true;
     }
 
@@ -5845,25 +5962,82 @@ bool MainComponent::ensureSeqTrackSound (int trackIdx)
 
     if (tr.sound.audio != nullptr) return false;   // already has its audio
     if (! tr.sound.hasSound && tr.hits.empty()) return false;   // track not in use
-    if (padManager.padSettings[trackIdx].sampleFilePath.isEmpty()) return false;
 
     // Never captured (or the capture failed): take the pad's sound wholesale.
     if (! tr.sound.hasSound)
         return captureTrackFromPad (trackIdx);
 
-    // Captured, or restored from a kit with a stored path but no buffer: adopt the
-    // pad's decoded buffer when it is the same file, which avoids re-reading disk.
+    const juce::String trPath = tr.sound.settings.sampleFilePath;
+
+    // Captured, or restored from a kit with a stored path but no buffer: share the
+    // pad's decoded buffer when it is the SAME file, which avoids re-reading disk.
     auto& padEngine = padManager.getEngine (trackIdx);
     auto  audio     = padEngine.getSelectedAudioData();
 
-    if (audio == nullptr
-        || padManager.padSettings[trackIdx].sampleFilePath != tr.sound.settings.sampleFilePath)
-        return false;
+    if (padManager.padSettings[trackIdx].sampleFilePath == trPath)
+    {
+        // Same file as the pad.  If the pad's buffer is not decoded yet, retrySeqTrackCapture
+        // will pick this track up as soon as it is.
+        if (audio == nullptr)
+            return false;
 
-    tr.sound.audio      = std::move (audio);
-    tr.sound.sampleRate = padEngine.getSelectedSampleRate();
-    seqEngine.setTrackSound (trackIdx, tr.sound);
-    return true;
+        tr.sound.audio      = std::move (audio);
+        tr.sound.sampleRate = padEngine.getSelectedSampleRate();
+        seqEngine.setTrackSound (trackIdx, tr.sound);
+        return true;
+    }
+
+    // The pad holds a different sample (or none): the track owns its sound, so
+    // decode its stored file from disk instead of borrowing the pad's buffer.
+    decodeTrackSoundFromFile (trackIdx);
+    return false;
+}
+
+// A detached track (pad holds a different sample, or none) still has its own
+// stored sample path.  Decode it off the message thread and install it when done.
+void MainComponent::decodeTrackSoundFromFile (int trackIdx)
+{
+    if (trackIdx < 0 || trackIdx >= SeqPattern::kTracks) return;
+    if (seqTrackDecoding[(size_t) trackIdx]) return;   // already decoding
+
+    const juce::String path = seqPattern.tracks[(size_t) trackIdx].sound.settings.sampleFilePath;
+    if (path.isEmpty()) return;
+    const juce::File file (path);
+    if (! file.existsAsFile()) return;
+
+    seqTrackDecoding[(size_t) trackIdx] = true;
+
+    backgroundThreads.addJob ([this, trackIdx, file]
+    {
+        std::shared_ptr<juce::AudioBuffer<float>> buf;
+        double sr = 44100.0;
+
+        std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
+        if (reader != nullptr)
+        {
+            auto b = std::make_shared<juce::AudioBuffer<float>> (
+                         (int) reader->numChannels, (int) reader->lengthInSamples);
+            if (reader->read (b.get(), 0, (int) reader->lengthInSamples, 0, true, true))
+            {
+                buf = std::move (b);
+                sr  = reader->sampleRate;
+            }
+        }
+
+        juce::MessageManager::callAsync ([this, trackIdx, buf, sr]
+        {
+            seqTrackDecoding[(size_t) trackIdx] = false;
+
+            auto& t = seqPattern.tracks[(size_t) trackIdx];
+            if (buf == nullptr || t.sound.audio != nullptr) return;   // failed, or another path won
+
+            t.sound.audio      = buf;
+            t.sound.sampleRate = sr;
+            seqEngine.setTrackSound (trackIdx, t.sound);
+            sampleCard.refreshSequencer();
+            publishSeqPattern();
+        });
+    });
 }
 
 // A pad's sample has just been decoded: any track waiting on it can start now.
@@ -6306,9 +6480,11 @@ void MainComponent::enterTrackEdit (int trackIdx)
     if (trackEditIndex >= 0)
         cancelTrackEdit();
 
-    // Save the borrowed pad so it can be restored afterwards.
-    trackEditPadBackup = padManager.padSettings[trackIdx];
-    trackEditIndex     = trackIdx;
+    // Save the borrowed pad and the track's original sound so both can be
+    // restored afterwards (the pad on Apply/Cancel, the track on Cancel).
+    trackEditPadBackup   = padManager.padSettings[trackIdx];
+    trackEditTrackBackup = tr.sound;
+    trackEditIndex       = trackIdx;
 
     // Load the track's sound into the matching pad (the temporary instance).
     auto ps = tr.sound.settings;
@@ -6384,8 +6560,21 @@ void MainComponent::applyTrackEdit ()
 void MainComponent::cancelTrackEdit ()
 {
     if (trackEditIndex < 0) return;
+    const int t = trackEditIndex;
+
+    // Undo any live sound changes made during the edit (shape and/or sample).
+    seqPattern.tracks[(size_t) t].sound = trackEditTrackBackup;
+    if (trackEditTrackBackup.hasSound && trackEditTrackBackup.audio != nullptr)
+        seqEngine.setTrackSound (t, trackEditTrackBackup);
+    else
+        seqEngine.clearTrackSound (t);
+
     sampleCard.setTrackEditMode (false, 0);
     restoreBorrowedTrackPad ();
+
+    sampleCard.refreshSequencer ();
+    publishSeqPattern ();
+    markKitDirty ();
 }
 
 void MainComponent::restoreBorrowedTrackPad ()
@@ -6432,6 +6621,26 @@ void MainComponent::restoreBorrowedTrackPad ()
         padGrid.setPadSampleName (padIdx, {});
         sampleCard.updateUIFromSettings (backup);
         sampleCard.setEmptyState (true);
+    }
+}
+
+// Called while a track edit is in progress, right after the borrowed pad's sample
+// changed (Prev/Next or a new file).  Re-captures the pad's new audio + settings
+// into the track and re-publishes, so the playing sequence reflects the new sample
+// immediately.  Cancel restores the original via trackEditTrackBackup.
+void MainComponent::refreshTrackEditSound ()
+{
+    if (trackEditIndex < 0) return;
+    const int t = trackEditIndex;
+
+    if (captureTrackFromPad (t))
+    {
+        // Keep the edit session open (captureTrackFromPad detaches by default).
+        seqPattern.tracks[(size_t) t].sound.linked = true;
+
+        sampleCard.refreshSequencer ();
+        publishSeqPattern ();
+        markKitDirty ();
     }
 }
 

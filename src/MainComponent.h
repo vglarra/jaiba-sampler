@@ -284,10 +284,13 @@ private:
     void refreshSeqTracksFromPad (int padIndex);   // LINKED tracks captured from a pad follow it
     bool ensureSeqTrackSound (int trackIdx);       // capture/adopt a track's sound if it can
     void retrySeqTrackCapture (int padIdx);        // called once a pad's sample is decoded
+    void decodeTrackSoundFromFile (int trackIdx);  // decode a detached track's own file (async)
+    std::array<bool, SeqPattern::kTracks> seqTrackDecoding {};   // guards the async decode above
     void enterTrackEdit (int trackIdx);            // borrow pad N to edit a track's sound in the card
     void applyTrackEdit ();                        // commit the card back to the track, restore pad
     void cancelTrackEdit ();                       // discard the edit, restore pad
     void restoreBorrowedTrackPad ();               // put the borrowed pad back the way it was
+    void refreshTrackEditSound ();                 // live-recapture a changed sample into the edited track
     void handleSeqTrackAction (int trackIdx, SeqTrackAction action);
     void loadSampleIntoTrack (int trackIdx);
     void pushTrackToPad (int trackIdx, int padIdx);
@@ -301,12 +304,37 @@ private:
     // The audio thread timestamps incoming note-ons into a lock-free ring; the
     // message thread maps note -> pad and writes them into the pattern.  Keeping
     // the pad lookup off the audio thread avoids racing padSettings.
-    struct SeqCaptureEvent { int note; int channel; int tick; float velocity; };
+    //
+    // `gate` carries a note's held length in ticks (0 until its note-off arrives),
+    // so a hit plays back for the length it was actually played, not a fixed step.
+    struct SeqCaptureEvent
+    {
+        int   note     = 0;
+        int   channel  = 1;
+        int   tick     = 0;     // raw note-on tick (what the hit is keyed to)
+        float velocity = 0.8f;
+        int   gate     = 0;     // held length in ticks; 0 = unknown
+    };
 
     static constexpr int kCaptureCapacity = 256;
     std::array<SeqCaptureEvent, kCaptureCapacity> captureRing {};
     std::atomic<int> captureWrite { 0 };
     std::atomic<int> captureRead  { 0 };
+
+    // Audio-thread-only note-on/note-off pairing.  Holds the note-on tick of each
+    // currently-held note so a note-off (possibly several blocks later) can measure
+    // how long the note was held.  Only touched inside getNextAudioBlock's capture
+    // path, so it needs no locking.
+    struct PendingSeqNote
+    {
+        int   note     = -1;
+        int   channel  = 1;
+        int   tick     = 0;
+        float velocity = 0.8f;
+        bool  active   = false;
+    };
+    static constexpr int kMaxPendingSeqNotes = 32;
+    std::array<PendingSeqNote, kMaxPendingSeqNotes> pendingSeqNotes {};
 
     void pushSeqCapture (const SeqCaptureEvent& e) noexcept;   // audio thread
     bool popSeqCapture  (SeqCaptureEvent& out) noexcept;       // message thread
@@ -517,6 +545,7 @@ private:
     // and the borrowed pad's original settings so it can be restored afterwards.
     int         trackEditIndex     = -1;
     PadSettings trackEditPadBackup;
+    SeqSound    trackEditTrackBackup;   // the track's original sound, restored on Cancel
 
     void selectGlobalPad          (int slotIdx);
     void toggleGlobalPadPlayback  (int slotIdx);

@@ -11,7 +11,10 @@
 #include "PadSettings.h"
 
 //==============================================================================
-// SeqSnap — step resolution.  The order MUST match the UI combo box order.
+// SeqSnap — step resolution (the grid's subdivision / snap density).  The enum
+// values are persisted, so new entries are APPENDED after Free to keep existing
+// kits' `snap` integers meaning the same thing.  The UI display order is given
+// by seqSnapOrder() below (finer subdivisions listed before "Free").
 //==============================================================================
 enum class SeqSnap
 {
@@ -23,7 +26,10 @@ enum class SeqSnap
     ThirtySecond,       // 1/32
     ThirtySecondT,      // 1/32T
     SixtyFourth,        // 1/64
-    Free                // no snap
+    Free,               // no snap
+    SixtyFourthT,       // 1/64T
+    HundredTwentyEighth,// 1/128
+    TwoHundredFiftySixth// 1/256
 };
 
 /** Steps per beat for a snap (0 = Free / no quantise). */
@@ -40,6 +46,9 @@ inline int seqSnapStepsPerBeat (SeqSnap s)
         case SeqSnap::ThirtySecondT: return 12;
         case SeqSnap::SixtyFourth:   return 16;
         case SeqSnap::Free:          return 0;
+        case SeqSnap::SixtyFourthT:          return 24;
+        case SeqSnap::HundredTwentyEighth:   return 32;
+        case SeqSnap::TwoHundredFiftySixth:  return 64;
     }
     return 4;
 }
@@ -65,8 +74,23 @@ inline juce::String seqSnapName (SeqSnap s)
         case SeqSnap::ThirtySecondT: return "1/32T";
         case SeqSnap::SixtyFourth:   return "1/64";
         case SeqSnap::Free:          return "Free";
+        case SeqSnap::SixtyFourthT:          return "1/64T";
+        case SeqSnap::HundredTwentyEighth:   return "1/128";
+        case SeqSnap::TwoHundredFiftySixth:  return "1/256";
     }
     return "1/16";
+}
+
+/** Snap choices in UI display order: coarse → fine, then "Free" (no snap). */
+inline const std::array<SeqSnap, 12>& seqSnapOrder()
+{
+    static const std::array<SeqSnap, 12> order {
+        SeqSnap::Quarter, SeqSnap::Eighth, SeqSnap::EighthT, SeqSnap::Sixteenth,
+        SeqSnap::SixteenthT, SeqSnap::ThirtySecond, SeqSnap::ThirtySecondT, SeqSnap::SixtyFourth,
+        SeqSnap::SixtyFourthT, SeqSnap::HundredTwentyEighth, SeqSnap::TwoHundredFiftySixth,
+        SeqSnap::Free
+    };
+    return order;
 }
 
 //==============================================================================
@@ -232,6 +256,7 @@ struct SeqHit
 {
     int   tick     = 0;     // absolute ticks from the pattern start
     float velocity = 0.8f;  // 0..1
+    int   gate     = 0;     // note length in ticks; 0 = default (one step)
 };
 
 //==============================================================================
@@ -310,6 +335,7 @@ struct SeqTrack
             auto* he = el.createNewChildElement ("Hit");
             he->setAttribute ("tick", h.tick);
             he->setAttribute ("vel",  (double) h.velocity);
+            he->setAttribute ("gate", h.gate);
         }
     }
 
@@ -331,6 +357,7 @@ struct SeqTrack
                 SeqHit h;
                 h.tick     = child->getIntAttribute ("tick", 0);
                 h.velocity = (float) child->getDoubleAttribute ("vel", 0.8);
+                h.gate     = child->getIntAttribute ("gate", 0);
                 hits.push_back (h);
             }
         }
@@ -360,19 +387,23 @@ namespace SequencerCapture
     }
 
     /** Record a hit: replaces the velocity of the hit already on that step, so
-        overdubbing a step does not stack duplicates.  Returns true if it changed. */
-    inline bool addOrUpdateHit (std::vector<SeqHit>& hits, int tick, float velocity)
+        overdubbing a step does not stack duplicates.  `gate` is the note's held
+        length in ticks (0 = unknown, so playback falls back to one step).  Returns
+        true if it changed. */
+    inline bool addOrUpdateHit (std::vector<SeqHit>& hits, int tick, float velocity,
+                                int gate = 0)
     {
         for (auto& h : hits)
         {
             if (h.tick != tick) continue;
 
-            if (std::abs (h.velocity - velocity) < 1e-4f) return false;
-            h.velocity = velocity;
-            return true;
+            bool changed = false;
+            if (std::abs (h.velocity - velocity) >= 1e-4f) { h.velocity = velocity; changed = true; }
+            if (h.gate != gate)                             { h.gate     = gate;     changed = true; }
+            return changed;
         }
 
-        hits.push_back ({ tick, velocity });
+        hits.push_back ({ tick, velocity, gate });
         std::sort (hits.begin(), hits.end(),
                    [] (const SeqHit& a, const SeqHit& b) { return a.tick < b.tick; });
         return true;
@@ -518,7 +549,7 @@ struct SeqPattern
     {
         *this = SeqPattern{};
 
-        snap        = (SeqSnap) juce::jlimit (0, (int) SeqSnap::Free,
+        snap        = (SeqSnap) juce::jlimit (0, (int) SeqSnap::TwoHundredFiftySixth,
                                               el.getIntAttribute ("snap", (int) SeqSnap::Sixteenth));
         bars        = juce::jlimit (1, 32, el.getIntAttribute ("bars", 1));
         sigNum      = juce::jlimit (1, 32, el.getIntAttribute ("sigNum", 4));

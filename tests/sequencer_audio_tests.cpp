@@ -331,6 +331,56 @@ int main()
     }
 
     //==========================================================================
+    // Recorded gate: a hit keeps the length it was actually held, not a fixed step
+    //==========================================================================
+    {
+        auto lastAudible = [&] (int blocks) -> long long
+        {
+            long long last = -1;
+            juce::AudioBuffer<float> m (2, block);
+
+            for (int b = 0; b < blocks; ++b)
+            {
+                m.clear();
+                seq.processBlock (block, m, 120.0, 1.0);
+                for (int i = 0; i < block; ++i)
+                    if (std::abs (m.getSample (0, i)) > 0.001f)
+                        last = (long long) b * block + i;
+            }
+            return last;
+        };
+
+        auto makeGatedPattern = [] (int gateTicks)
+        {
+            auto p = std::make_shared<SeqPattern>();
+            p->snap = SeqSnap::Sixteenth;
+            p->bars = 1;
+            p->ppq  = 960;
+            p->tracks[0].hits.push_back ({ 0, 1.0f, gateTicks });
+            return p;
+        };
+
+        // A 1/16 step is 6000 samples.  A hit held for two steps (480 ticks) must
+        // ring well past the one-step boundary a fixed gate would impose.
+        seq.stop();
+        seq.setTrackSound (0, makeSound (longBuf, sr, /*oneShot=*/false));
+        seq.setPattern (makeGatedPattern (480));
+        seq.start();
+        const long long longGateEnd = lastAudible (80);
+        check (longGateEnd > 12000,
+               "a hit held two steps rings past the one-step gate");
+
+        // A hit tapped briefly (10 ticks ~ 250 samples) is released early instead
+        // of being stretched out to a whole step.
+        seq.stop();
+        seq.setPattern (makeGatedPattern (10));
+        seq.start();
+        const long long shortGateEnd = lastAudible (40);
+        check (shortGateEnd < 8000,
+               "a briefly-tapped hit is released early, not held a full step");
+    }
+
+    //==========================================================================
     // Loop: a looping sample fills its step instead of playing once
     //==========================================================================
     {
