@@ -480,6 +480,8 @@ struct SeqPattern
     double  bpm         = 120.0;  // this kit's own tempo — used when the session's
                                   // tempo source for the bank is "Kit" (tempoGroup == -1)
     float   clickVolume = 0.5f;   // bank-level metronome level
+    float   swing       = 0.5f;   // 0.5 = straight; higher delays off-beat 16ths (shuffle)
+    int     countInBars = 0;      // 0 = none; else metronome count-in bars before recording
     // Arrange by default: editing is the normal state, and Live/Record are
     // deliberate choices for performing.  (Before Phase 3 the "Live" flag never
     // actually gated editing, so making it the default would lock people out.)
@@ -601,6 +603,8 @@ struct SeqPattern
         el.setAttribute ("ppq",      ppq);
         el.setAttribute ("bpm",      bpm);
         el.setAttribute ("clickVol", (double) clickVolume);
+        el.setAttribute ("swing",    (double) swing);
+        el.setAttribute ("countIn",  countInBars);
         el.setAttribute ("mode",     (int) mode);
         el.setAttribute ("locked",   locked   ? 1 : 0);
 
@@ -630,6 +634,8 @@ struct SeqPattern
         ppq         = juce::jmax (24, el.getIntAttribute ("ppq", 960));
         bpm         = juce::jlimit (20.0, 300.0, el.getDoubleAttribute ("bpm", 120.0));
         clickVolume = juce::jlimit (0.0f, 1.0f, (float) el.getDoubleAttribute ("clickVol", 0.5));
+        swing       = juce::jlimit (0.5f, 0.75f, (float) el.getDoubleAttribute ("swing", 0.5));
+        countInBars = juce::jlimit (0, 4, el.getIntAttribute ("countIn", 0));
         // `mode` is current.  The pre-Phase-3 `live` boolean never gated editing,
         // so a pattern saved with it loads as Arrange -- still editable, exactly as
         // it behaved before.

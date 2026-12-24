@@ -741,9 +741,15 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
             // Trigger the hits of one section over the loops that overlap [from, to).
             auto emitSection = [&] (double segStart, double seg, double entry, int loops)
             {
+                const double sixteenth  = (snap->ppq > 0 ? snap->ppq : 960) / 4.0;
+                const double swingDelay = (double) (snap->swing - 0.5f) * sixteenth;
+
                 for (const auto& h : tr.hits)
                 {
-                    const double c = (double) h.tick;
+                    // Shuffle: delay off-beat 16ths by the swing amount.
+                    const int    step16 = (int) std::floor ((double) h.tick / sixteenth);
+                    const double c      = (step16 % 2 == 1) ? (double) h.tick + swingDelay
+                                                            : (double) h.tick;
                     if (c < segStart || c >= segStart + seg) continue;   // outside the section
 
                     const double rel = c - segStart;
@@ -765,6 +771,19 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
                             ? juce::jmax (1, (int) std::llround ((double) h.gate
                                                                  / juce::jmax (1.0e-9, ticksPerSample)))
                             : defaultGateSamples;
+
+                        // Choke group: this hit cuts other tracks in the same group
+                        // (e.g. the closed hat chokes the open hat's tail).
+                        const int choke = tr.sound.settings.chokeGroup;
+                        if (choke > 0)
+                        {
+                            for (int o = 0; o < SeqPattern::kTracks; ++o)
+                            {
+                                if (o == t || trackEngines[(size_t) o] == nullptr) continue;
+                                if (snap->tracks[(size_t) o].sound.settings.chokeGroup == choke)
+                                    trackEngines[(size_t) o]->forceStopAllVoices();
+                            }
+                        }
 
                         triggerTrack (t, offset, h.velocity, gate, numSamples);
                     }

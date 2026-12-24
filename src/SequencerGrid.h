@@ -111,6 +111,8 @@ public:
     std::function<void (bool)>  onMetronomeToggled;
     std::function<void (float)> onMetronomeVolumeChanged;
     std::function<void (double)> onTempoChanged;   // tap tempo
+    std::function<void (float)>  onSwingChanged;   // shuffle amount (0.5 .. 0.75)
+    std::function<void (int)>    onCountInChanged; // count-in bars (0/1/2/4)
 
     // Tempo source ("song") for the current bank — D4/D9.
     struct TempoInfo
@@ -157,6 +159,10 @@ public:
     void setMetronomeVolume (float volume);
     /** Tempo display — the live tempo, shared with the Rec tab. */
     void setMetronomeBpm (double bpm);
+    /** Shuffle/swing amount from the pattern. */
+    void setSwing (float swing);
+    /** Count-in bars from the pattern. */
+    void setCountIn (int bars);
     /** Which tempo source this bank follows, and the names to offer. */
     void setTempoInfo (const TempoInfo& info);
     /** Transport state from the pool: enables/disables Play/Stop and the playhead. */
@@ -769,11 +775,57 @@ private:
         bool   dragging     = false;
     };
 
+    // A compact drag label for the shuffle/swing amount (0.5 straight .. 0.75 max).
+    class SwingLabel : public juce::Label
+    {
+    public:
+        std::function<void (float)> onSwingDragged;
+        std::function<void ()>      onSwingReset;
+
+        void setSwing (float s)
+        {
+            swing = s;
+            setText (juce::String::formatted ("Swg %d%%", juce::roundToInt (swing * 100.0f)),
+                     juce::dontSendNotification);
+        }
+
+        void mouseMove (const juce::MouseEvent&) override
+        {
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            dragStart = swing;
+            dragStartY = e.getPosition().y;
+            dragging  = false;
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            const int dy = dragStartY - e.getPosition().y;
+            if (! dragging && std::abs (dy) < 3) return;
+            dragging = true;
+
+            const float step = e.mods.isShiftDown() ? 0.001f : 0.005f;
+            float next = juce::jlimit (0.5f, 0.75f, dragStart + (float) dy * step);
+            if (onSwingDragged) onSwingDragged (next);
+        }
+        void mouseUp (const juce::MouseEvent&) override { dragging = false; }
+        void mouseDoubleClick (const juce::MouseEvent&) override { if (onSwingReset) onSwingReset(); }
+
+    private:
+        float swing      = 0.5f;
+        float dragStart  = 0.5f;
+        int   dragStartY = 0;
+        bool  dragging   = false;
+    };
+
     TempoLabel       bpmLabel;
+    SwingLabel       swingLabel;
     juce::ComboBox   tempoCombo;              // tempo source ("song") for this bank
     juce::TextButton songMenuButton { "..." }; // rename / delete the current song
     juce::TextButton modeButton { "Live" };
     juce::TextButton lockButton { "Lock" };
+    juce::TextButton countInButton { "Cnt 0" };   // cycle 0 / 1 / 2 / 4 bars
     juce::TextButton viewButton { "Blocks" };   // toggle Step / Block (arrangement) view
 
     // Session options: click phase sync + the sequencer's master level.
@@ -932,6 +984,7 @@ private:
     Ruler        ruler;
 
     bool blockView = false;   // true = show the block (arrangement) view
+    int  countInBars = 0;     // the count-in button's cycle state
     int rowH = kRowHDefault;   // computed in resized() from the space available
 
     void timerCallback() override;
@@ -1079,6 +1132,15 @@ inline SeqControlPanel::SeqControlPanel()
     };
     addAndMakeVisible (bpmLabel);
 
+    // ---- Swing/shuffle amount ----
+    swingLabel.setJustificationType (juce::Justification::centredLeft);
+    swingLabel.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    swingLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+    swingLabel.setTooltip ("Shuffle amount: drag up/down (shift = fine), double-click for straight");
+    swingLabel.onSwingDragged = [this] (float s) { if (onSwingChanged) onSwingChanged (s); };
+    swingLabel.onSwingReset   = [this] { if (onSwingChanged) onSwingChanged (0.5f); };
+    addAndMakeVisible (swingLabel);
+
     // ---- Tempo source ("song") for this bank ----
     tempoCombo.setTooltip ("Which tempo this bank follows: a song, or its own kit tempo");
     tempoCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
@@ -1146,6 +1208,22 @@ inline SeqControlPanel::SeqControlPanel()
         notifyEdited();
     };
     addAndMakeVisible (lockButton);
+
+    // ---- Count-in (0 / 1 / 2 / 4 bars before recording) ----
+    countInButton.setTooltip ("Metronome count-in before recording: 0 / 1 / 2 / 4 bars");
+    styleBtn (countInButton, juce::Colour (0xFF444444));
+    countInButton.onClick = [this]
+    {
+        int next = 0;
+        if      (countInBars == 0) next = 1;
+        else if (countInBars == 1) next = 2;
+        else if (countInBars == 2) next = 4;
+        else                       next = 0;
+        countInBars = next;
+        countInButton.setButtonText ("Cnt " + juce::String (next));
+        if (onCountInChanged) onCountInChanged (next);
+    };
+    addAndMakeVisible (countInButton);
 
     // ---- Step / Block view toggle ----
     viewButton.setClickingTogglesState (true);
@@ -1349,6 +1427,11 @@ inline void SeqControlPanel::setPattern (SeqPattern* p)
     headerCanvas.pattern = p;
     ruler.pattern        = p;
     rebuild();
+    if (pattern != nullptr)
+    {
+        swingLabel.setSwing (pattern->swing);
+        setCountIn (pattern->countInBars);
+    }
 }
 
 inline void SeqControlPanel::setPadSettings (const PadSettings* p)
@@ -1361,6 +1444,11 @@ inline void SeqControlPanel::setPadSettings (const PadSettings* p)
 inline void SeqControlPanel::refresh()
 {
     rebuild();
+    if (pattern != nullptr)
+    {
+        swingLabel.setSwing (pattern->swing);
+        setCountIn (pattern->countInBars);
+    }
 }
 
 inline void SeqControlPanel::setMetronomeState (bool on, float volume)
@@ -1379,6 +1467,17 @@ inline void SeqControlPanel::setMetronomeVolume (float volume)
 inline void SeqControlPanel::setMetronomeBpm (double bpm)
 {
     bpmLabel.setBpm (bpm);
+}
+
+inline void SeqControlPanel::setSwing (float swing)
+{
+    swingLabel.setSwing (swing);
+}
+
+inline void SeqControlPanel::setCountIn (int bars)
+{
+    countInBars = juce::jlimit (0, 4, bars);
+    countInButton.setButtonText ("Cnt " + juce::String (countInBars));
 }
 
 inline void SeqControlPanel::setTempoInfo (const TempoInfo& info)
@@ -1706,6 +1805,8 @@ inline void SeqControlPanel::resized()
         bar.removeFromLeft (4);
         bpmLabel.setBounds (bar.removeFromLeft (66));
         bar.removeFromLeft (4);
+        swingLabel.setBounds (bar.removeFromLeft (54));
+        bar.removeFromLeft (4);
         tempoCombo.setBounds (bar.removeFromLeft (110).reduced (1, 0));
         bar.removeFromLeft (4);
         songMenuButton.setBounds (bar.removeFromLeft (30).reduced (1));
@@ -1713,6 +1814,8 @@ inline void SeqControlPanel::resized()
         modeButton.setBounds (bar.removeFromLeft (74).reduced (1));
         bar.removeFromLeft (4);
         lockButton.setBounds (bar.removeFromLeft (52).reduced (1));
+        bar.removeFromLeft (4);
+        countInButton.setBounds (bar.removeFromLeft (48).reduced (1));
         bar.removeFromLeft (6);
         viewButton.setBounds (bar.removeFromLeft (62).reduced (1));
         bar.removeFromLeft (10);

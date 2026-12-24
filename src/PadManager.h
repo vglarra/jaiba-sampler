@@ -89,6 +89,23 @@ public:
                          const juce::MidiBuffer& midiMessages,
                          int startSample, int numSamples)
     {
+        // Choke pass: a note-on on a pad hard-stops every other pad in its group
+        // before the note reaches any engine (e.g. closed hat chokes the open hat).
+        for (const auto& meta : midiMessages)
+        {
+            const auto m = meta.getMessage();
+            if (! m.isNoteOn()) continue;
+
+            for (int padIdx = 0; padIdx < kMaxPads; ++padIdx)
+            {
+                const auto& ps = padSettings[padIdx];
+                if (ps.midiNote < 0) continue;
+                if (m.getNoteNumber() != ps.midiNote) continue;
+                if (ps.midiChannel != 0 && ps.midiChannel != m.getChannel()) continue;
+                chokeOthers (padIdx);
+            }
+        }
+
         for (int padIdx = 0; padIdx < kMaxPads; ++padIdx)
         {
             auto& e = engines[padIdx];
@@ -276,6 +293,24 @@ public:
             e->allNotesOff(0, false);
         }
         // Global engines keep looping unless explicitly stopped by stopAllGlobalPads()
+    }
+
+    // Choke: hard-stop every other pad in the triggered pad's choke group.
+    void chokeOthers (int padIndex)
+    {
+        if (padIndex < 0 || padIndex >= kMaxPads) return;
+        const int group = padSettings[padIndex].chokeGroup;
+        if (group == 0) return;
+
+        for (int i = 0; i < kMaxPads; ++i)
+        {
+            if (i == padIndex) continue;
+            if (padSettings[i].chokeGroup != group) continue;
+            auto& e = engines[i];
+            if (e == nullptr) continue;
+            e->clearActiveSoundFlags();
+            e->forceStopAllVoices();
+        }
     }
 
     void stopAllGlobalPads()

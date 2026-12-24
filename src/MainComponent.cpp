@@ -137,6 +137,11 @@ MainComponent::MainComponent()
         }
     };
 
+    slotLauncher.onDuplicateRequested = [this]
+    {
+        duplicateActiveSlot();
+    };
+
     padGrid.onPadTriggered = [this] (int padIndex)
     {
         if (!padManager.hasEngine (padIndex)) return;
@@ -152,6 +157,7 @@ MainComponent::MainComponent()
 
         // Trigger note on — full velocity.
         // Note off is sent by onPadReleased (mouseUp), not on a timer.
+        padManager.chokeOthers (padIndex);
         engine.getSynthesiser().noteOn (1, note, 1.0f);
 
         // Record this trigger if the recording engine is active and this isn't the target pad
@@ -793,6 +799,17 @@ MainComponent::MainComponent()
     sampleCard.onSeqEraseRequested = [this] { eraseSequencerHitsAction(); };
     sampleCard.onSeqClearRequested = [this] { clearSequencerAction(); };
     sampleCard.onSeqFromPadsRequested = [this] { resetTracksFromPadsAction(); };
+    sampleCard.onSwingChanged = [this] (float swing)
+    {
+        seqPattern.swing = swing;
+        publishSeqPattern();
+        markSessionDirty();
+    };
+    sampleCard.onCountInChanged = [this] (int bars)
+    {
+        seqPattern.countInBars = bars;
+        markSessionDirty();
+    };
 
     publishSeqPattern();
     refreshSeqTempoUI();
@@ -1441,7 +1458,7 @@ void MainComponent::resized()
     {
         constexpr int kMeterW       = 68; // two-channel segmented meter width
         constexpr int kMeterGap     = 4;  // gap between meter and card
-        constexpr int kGlobalColW   = 200; // width of the slot launcher (4x4 grid)
+        constexpr int kGlobalColW   = 224; // width of the slot launcher (4x4 grid)
         constexpr int kGlobalColGap = 6;  // gap between card and column
 
         auto cardStrip = strip.removeFromTop (dynamicCardH);
@@ -5129,6 +5146,17 @@ void MainComponent::mnFreezeEnabledChanged(bool enabled)
     markKitDirty();
 }
 
+void MainComponent::chokeGroupChanged(int group)
+{
+    const int pi = padManager.selectedPadIndex;
+    if (pi < 0 || pi >= PadManager::kMaxPads) return;
+
+    padManager.padSettings[pi].chokeGroup = group;
+    refreshSeqTracksFromPad (pi);   // linked tracks adopt the pad's choke group too
+    publishSeqPattern();            // re-publish so the pool sees the new groups
+    markKitDirty();
+}
+
 void MainComponent::checkOneShotTailDone()
 {
     // Called every 200ms while a one-shot tail is playing.
@@ -5982,18 +6010,43 @@ void MainComponent::applySeqMode()
 
     if (rec)
     {
-        captureTimer.startTimerHz (30);
+        const int countIn = seqPattern.countInBars;
+        if (countIn > 0 && ! seqEngine.isPlaying())
+        {
+            // Count-in: turn the click on, wait the bars, then start recording.
+            metronomeStandaloneChanged (true, seqPattern.bpm);
+            sampleCard.showTrimToast ("Count-in: " + juce::String (countIn) + " bar(s)...", false);
 
-        if (! seqEngine.isPlaying())
-            startSequencer();
+            const double bpm       = juce::jlimit (20.0, 300.0, seqPattern.bpm);
+            const double beatsPerBar = (double) seqPattern.sigNum * 4.0 / (double) juce::jmax (1, seqPattern.sigDen);
+            const int    delayMs   = (int) std::llround ((double) countIn * beatsPerBar * 60.0 / bpm * 1000.0);
 
-        sampleCard.showTrimToast ("Record armed - playing pads now writes steps", false);
+            juce::Timer::callAfterDelay (delayMs, [this]()
+            {
+                if (! seqRecordingActive) return;   // recording was cancelled mid-count-in
+                beginSequencerRecording();
+            });
+        }
+        else
+        {
+            beginSequencerRecording();
+        }
     }
     else
     {
         captureTimer.stopTimer();
         drainSeqCapture();
     }
+}
+
+void MainComponent::beginSequencerRecording()
+{
+    captureTimer.startTimerHz (30);
+
+    if (! seqEngine.isPlaying())
+        startSequencer();
+
+    sampleCard.showTrimToast ("Record armed - playing pads now writes steps", false);
 }
 
 //==============================================================================
@@ -6353,6 +6406,50 @@ void MainComponent::toggleSlotInSong (int slotIdx)
     gjmManager.song.push_back ({ slotIdx, 1 });   // v1: one loop per entry
     markSessionDirty();
     refreshSlotLauncher();
+}
+
+void MainComponent::duplicateActiveSlot ()
+{
+    if (! gjmManager.isLoaded) return;
+
+    auto hasContent = [] (const SeqPattern& p) -> bool
+    {
+        for (const auto& t : p.tracks)
+            if (! t.hits.empty() || ! t.blocks.empty() || t.sound.hasSound) return true;
+        return false;
+    };
+
+    // Persist the current live pattern back to the active slot first.
+    gjmManager.sequenceSlots[(size_t) gjmManager.activeSlot] = seqPattern;
+
+    // Find the next empty slot, wrapping.
+    int target = -1;
+    for (int d = 1; d < GjmManager::kNumSlots; ++d)
+    {
+        const int idx = (gjmManager.activeSlot + d) % GjmManager::kNumSlots;
+        if (! hasContent (gjmManager.sequenceSlots[(size_t) idx]))
+        {
+            target = idx;
+            break;
+        }
+    }
+
+    if (target < 0)
+    {
+        sampleCard.showTrimToast ("No empty slot to duplicate into", true);
+        return;
+    }
+
+    gjmManager.sequenceSlots[(size_t) target] = gjmManager.sequenceSlots[(size_t) gjmManager.activeSlot];
+    gjmManager.slotSourceBank[(size_t) target] = gjmManager.slotSourceBank[(size_t) gjmManager.activeSlot];
+    gjmManager.activeSlot = target;
+    seqPattern = gjmManager.sequenceSlots[(size_t) target];
+
+    sampleCard.refreshSequencer();
+    refreshSlotLauncher();
+    markSessionDirty();
+
+    sampleCard.showTrimToast ("Duplicated slot " + juce::String (gjmManager.activeSlot + 1), false);
 }
 
 void MainComponent::playSong ()

@@ -266,6 +266,7 @@ public:
     std::function<void(LauncherMode)> onModeChanged;
     std::function<void(bool)> onNextBarTriggerChanged;  // true = next bar
     std::function<void(bool)> onLayeredChanged;         // true = layer, false = single
+    std::function<void()>    onDuplicateRequested;      // copy the active slot to the next empty one
 
     SlotLauncher()
     {
@@ -306,10 +307,15 @@ public:
             if (onLayeredChanged) onLayeredChanged (layeredMode);
         };
 
+        dupButton.setButtonText ("Dup");
+        dupButton.setTooltip ("Duplicate the active slot into the next empty slot");
+        dupButton.onClick = [this] { if (onDuplicateRequested) onDuplicateRequested(); };
+
         addAndMakeVisible (performToggle);
         addAndMakeVisible (stopButton);
         addAndMakeVisible (timingToggle);
         addAndMakeVisible (layeredToggle);
+        addAndMakeVisible (dupButton);
     }
 
     void setMode (LauncherMode m)
@@ -378,10 +384,11 @@ public:
         auto area = getLocalBounds().reduced (2, 2);
 
         auto ctrlRow = area.removeFromTop (24);
-        performToggle.setBounds (ctrlRow.removeFromLeft (60).reduced (1));
-        stopButton.setBounds  (ctrlRow.removeFromLeft (38).reduced (1));
-        timingToggle.setBounds (ctrlRow.removeFromLeft (40).reduced (1));
-        layeredToggle.setBounds (ctrlRow.removeFromLeft (38).reduced (1));
+        performToggle.setBounds (ctrlRow.removeFromLeft (56).reduced (1));
+        stopButton.setBounds  (ctrlRow.removeFromLeft (36).reduced (1));
+        timingToggle.setBounds (ctrlRow.removeFromLeft (38).reduced (1));
+        layeredToggle.setBounds (ctrlRow.removeFromLeft (36).reduced (1));
+        dupButton.setBounds     (ctrlRow.removeFromLeft (32).reduced (1));
 
         area.removeFromTop (2);
 
@@ -475,6 +482,7 @@ private:
     juce::TextButton        stopButton    { "Stop" };
     juce::TextButton        timingToggle  { "Now" };
     juce::TextButton        layeredToggle { "Sin" };
+    juce::TextButton        dupButton     { "Dup" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlotLauncher)
 };

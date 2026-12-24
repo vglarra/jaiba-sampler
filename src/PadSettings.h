@@ -103,6 +103,7 @@ struct PadSettings
     int          midiNote    = 60;
     int          midiChannel = 1;
     juce::String midiDevice;
+    int          chokeGroup  = 0;    // 0 = none; else this pad cuts others in the same group
 
     //==========================================================================
     // Waveform zoom
@@ -240,6 +241,7 @@ struct PadSettings
         el.setAttribute ("midiNote",    midiNote);
         el.setAttribute ("midiCh",      midiChannel);
         el.setAttribute ("midiDev",     midiDevice);
+        el.setAttribute ("choke",       chokeGroup);
         el.setAttribute ("zoom",        zoomLevel);
         el.setAttribute ("zoomScroll",  (double)zoomScrollPosition);
         el.setAttribute ("tab",         activeTab);
@@ -299,6 +301,7 @@ struct PadSettings
         midiNote    = el.getIntAttribute    ("midiNote", 60);
         midiChannel = el.getIntAttribute    ("midiCh",   1);
         midiDevice  = el.getStringAttribute ("midiDev",  "");
+        chokeGroup  = el.getIntAttribute    ("choke",    0);
         zoomLevel          =        el.getDoubleAttribute ("zoom",       1.0);
         zoomScrollPosition = (float)el.getDoubleAttribute ("zoomScroll", 0.0);
         activeTab = el.getIntAttribute ("tab", 0);

@@ -1167,6 +1167,18 @@ juce::TextButton::ConnectedOnRight);
         };
         addAndMakeVisible(mnFreezeButton);
 
+        // Choke group — cycle 0 (none) .. 16.  Pads in the same group cut each other.
+        chokeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
+        chokeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        chokeButton.setTooltip("Choke group: pads in the same group cut each other (open/closed hat). Cycles 0-16.");
+        chokeButton.onClick = [this]
+        {
+            chokeGroupValue = (chokeGroupValue + 1) % 17;
+            chokeButton.setButtonText (chokeGroupValue == 0 ? "Choke 0" : "Choke " + juce::String (chokeGroupValue));
+            listeners.call([this](Listener& l) { l.chokeGroupChanged (chokeGroupValue); });
+        };
+        addAndMakeVisible (chokeButton);
+
         // Trim button — orange-red to indicate a new-file-creating (irreversible) action
         trimButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFE84A1A));
         trimButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
@@ -1370,6 +1382,14 @@ juce::TextButton::ConnectedOnRight);
         {
             const bool on = getMetronomeOn ? getMetronomeOn() : false;
             listeners.call([on, bpm](Listener& l) { l.metronomeStandaloneChanged(on, bpm); });
+        };
+        seqContent->onSwingChanged = [this](float swing)
+        {
+            if (onSwingChanged) onSwingChanged (swing);
+        };
+        seqContent->onCountInChanged = [this](int bars)
+        {
+            if (onCountInChanged) onCountInChanged (bars);
         };
         // Tempo source ("song") selection and management on the Seq tab.
         seqContent->onTempoSourceChosen   = [this](int group)
@@ -2114,6 +2134,7 @@ juce::TextButton::ConnectedOnRight);
                 put (reverseButton, 130);
                 put (bounceButton, 130);
                 put (mnFreezeButton, 150);
+                put (chokeButton, 130);
                 break;
             }
             default:  // MARKERS / SENSITIVITY
@@ -2384,6 +2405,13 @@ juce::TextButton::ConnectedOnRight);
         mnFreezeButton.setToggleState(enabled, juce::dontSendNotification);
     }
 
+    // Quietly restore the choke-group cycle button — does NOT fire listener.
+    void setChokeGroup(int group)
+    {
+        chokeGroupValue = juce::jlimit (0, 16, group);
+        chokeButton.setButtonText (chokeGroupValue == 0 ? "Choke 0" : "Choke " + juce::String (chokeGroupValue));
+    }
+
     // Called by MainComponent when a note-off arrives while oneshot is active (tail started),
     // or when all voices have finished (tail ended).  Pulses the button during the tail.
     void setOneShotTailActive(bool active)
@@ -2609,6 +2637,7 @@ juce::TextButton::ConnectedOnRight);
         setReverseEnabled (s.reverseEnabled);
         setBounceEnabled  (s.bounceEnabled);
         setMnFreezeEnabled(s.mnFreezeEnabled);
+        setChokeGroup     (s.chokeGroup);
 
         // Volume
         setVolume (s.volumeLevel);
@@ -2944,6 +2973,7 @@ juce::TextButton::ConnectedOnRight);
         virtual void reverseEnabledChanged(bool enabled) = 0;
         virtual void bounceEnabledChanged(bool enabled) = 0;
         virtual void mnFreezeEnabledChanged(bool enabled) = 0;
+        virtual void chokeGroupChanged(int group) = 0;
         virtual void pitchStepCentsChanged(int cents) = 0;
         virtual void adsrParamsChanged(bool enabled, float attackMs, float decayMs, float sustain, float releaseMs) = 0;
         virtual void activeTabChanged(int tabIndex) = 0;
@@ -4812,6 +4842,8 @@ void adjustPitchUp()
     bool bounceEnabledState = false;
     juce::TextButton mnFreezeButton { "MNFreeze" };
     bool mnFreezeEnabled = false;
+    juce::TextButton chokeButton { "Choke 0" };
+    int  chokeGroupValue = 0;
     OneShotPulseTimer oneShotPulseTimer { *this };
     int  oneShotPulsePhase = 0;
     juce::TextButton gridSnapButton { "Grid" };
@@ -5889,11 +5921,25 @@ public:
     std::function<void()>    onNewSongRequested;
     std::function<void()>    onRenameSongRequested;
     std::function<void()>    onDeleteSongRequested;
+    std::function<void(float)> onSwingChanged;       // shuffle amount (0.5 .. 0.75)
+    std::function<void(int)>   onCountInChanged;     // count-in bars (0/1/2/4)
 
     void setSeqTempoInfo (const juce::StringArray& names, int currentGroup, bool locked)
     {
         if (seqContent != nullptr)
             seqContent->setTempoInfo ({ names, currentGroup, locked });
+    }
+
+    void setSeqSwing (float swing)
+    {
+        if (seqContent != nullptr)
+            seqContent->setSwing (swing);
+    }
+
+    void setSeqCountIn (int bars)
+    {
+        if (seqContent != nullptr)
+            seqContent->setCountIn (bars);
     }
 
     // ---- Sequencer transport (playback pool lives in MainComponent) ----

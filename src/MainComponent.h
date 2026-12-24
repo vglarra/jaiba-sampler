@@ -279,7 +279,9 @@ private:
     void stopSequencer ();
     void setActiveSlot (int slotIdx);              // save current slot, switch the live pattern to another
     void triggerSlot (int slotIdx);                // perform: switch groove (and tempo) live
+    void beginSequencerRecording ();               // start the transport + capture (after any count-in)
     void refreshSlotLauncher ();                   // update the launcher's empty/filled/active/playing states
+    void duplicateActiveSlot ();                   // copy the active slot into the next empty slot
     void rebuildLayeredPattern ();                 // merge all playing slots into one pattern and publish
     void toggleSlotInSong (int slotIdx);           // add/remove a slot from the song
     void playSong ();                              // start playing the song from the top
@@ -399,6 +401,7 @@ private:
     void reverseEnabledChanged(bool enabled) override;
     void bounceEnabledChanged(bool enabled) override;
     void mnFreezeEnabledChanged(bool enabled) override;
+    void chokeGroupChanged(int group) override;
     void pitchStepCentsChanged(int cents) override;
     void adsrParamsChanged(bool enabled, float attackMs, float decayMs, float sustain, float releaseMs) override;
     void activeTabChanged(int tabIndex) override;
