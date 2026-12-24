@@ -3158,34 +3158,9 @@ void MainComponent::finishGjmLoad()
     gjmParsing.store (false);
     globalControlsBar.setNavEnabled (true);
 
-    // Restore global loop pads from GjmManager into PadManager.
-    // Done before switchGjmBank so the audio engines get pre-warmed.
-    for (int g = 0; g < PadManager::kNumGlobalPads; ++g)
-    {
-        padManager.globalSettings[g] = gjmManager.globalPads[g];
-
-        const auto& gs = padManager.globalSettings[g];
-        if (!gs.sampleFilePath.isEmpty())
-        {
-            juce::File f (gs.sampleFilePath);
-            if (f.existsAsFile())
-            {
-                globalLoopColumn.setSlotName (g, f.getFileName());
-                globalLoopColumn.setSlotState (g, GlobalLoopColumn::SlotState::Loaded);
-                preloadGlobalPadEngineAsync (g, f, gs);
-            }
-            else
-            {
-                globalLoopColumn.setSlotName (g, "(missing)");
-                globalLoopColumn.setSlotState (g, GlobalLoopColumn::SlotState::Empty);
-            }
-        }
-        else
-        {
-            globalLoopColumn.setSlotName (g, {});
-            globalLoopColumn.setSlotState (g, GlobalLoopColumn::SlotState::Empty);
-        }
-    }
+    // Global loop pads (G1-G5) are superseded by the sequence slots: don't restore
+    // or preload them.  Their engines stay null so they can't render or be triggered.
+    // (Full removal of the dormant loop-pad code happens with the per-bank looper.)
 
     // Load the active sequence slot, migrating the legacy per-bank sequencer once.
     {
@@ -3253,9 +3228,8 @@ void MainComponent::saveGjmToFile (const juce::File& file)
 
     captureSampleCardToPadSettings (padManager.selectedPadIndex);
 
-    // Flush global loop pad settings from PadManager into GjmManager before writing
-    for (int g = 0; g < PadManager::kNumGlobalPads; ++g)
-        gjmManager.globalPads[g] = padManager.globalSettings[g];
+    // Loop pads are superseded by slots: leave globalPads at their defaults so no
+    // stale <GlobalLoopPads> section is written.
 
     // Flush active bank's in-memory pads into gjmManager before writing
     {
@@ -5965,7 +5939,9 @@ void MainComponent::drainSeqCapture()
 
     if (changed)
     {
-        markKitDirty();
+        // Remember which bank this slot's groove was performed from.
+        gjmManager.slotSourceBank[(size_t) gjmManager.activeSlot] = gjmManager.activeBank;
+        markSessionDirty();          // the sequencer lives in the session now
         publishSeqPattern();
         sampleCard.repaintSeqGrid();   // show the captured hits without a full rebuild
     }
