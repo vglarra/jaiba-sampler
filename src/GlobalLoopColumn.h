@@ -243,3 +243,194 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GlobalLoopColumn)
 };
+
+//==============================================================================
+// SlotLauncher — 16 session-global sequence slots in a 4x4 grid, with a
+// Perform/Edit toggle, a Stop button, and an immediate/next-bar trigger toggle.
+//
+//   Edit    — tap a slot to select it (the Seq tab edits it)
+//   Perform — tap a slot to trigger it (switch the groove + tempo live)
+//==============================================================================
+class SlotLauncher : public juce::Component
+{
+public:
+    static constexpr int kNumSlots = 16;
+
+    enum class SlotState { Empty, Filled, Active, Playing };
+
+    std::function<void(int)> onSlotSelected;    // edit mode: tap to edit
+    std::function<void(int)> onSlotTriggered;   // perform mode: tap to play
+    std::function<void()>    onStopRequested;
+    std::function<void(bool)> onPerformModeChanged;     // true = perform
+    std::function<void(bool)> onNextBarTriggerChanged;  // true = next bar
+    std::function<void(bool)> onLayeredChanged;         // true = layer, false = single
+
+    SlotLauncher()
+    {
+        for (int i = 0; i < kNumSlots; ++i) { states[i] = SlotState::Empty; names[i] = {}; }
+
+        performToggle.setClickingTogglesState (true);
+        performToggle.setButtonText ("Edit");
+        performToggle.setTooltip ("Edit = tap selects a slot; Perform = tap triggers it");
+        performToggle.onClick = [this]
+        {
+            performMode = performToggle.getToggleState();
+            performToggle.setButtonText (performMode ? "Perform" : "Edit");
+            if (onPerformModeChanged) onPerformModeChanged (performMode);
+        };
+
+        stopButton.setButtonText ("Stop");
+        stopButton.setTooltip ("Stop the groove");
+        stopButton.onClick = [this] { if (onStopRequested) onStopRequested(); };
+
+        timingToggle.setClickingTogglesState (true);
+        timingToggle.setButtonText ("Now");
+        timingToggle.setTooltip ("Trigger timing: Now = immediate, Next = next bar");
+        timingToggle.onClick = [this]
+        {
+            nextBarTrigger = timingToggle.getToggleState();
+            timingToggle.setButtonText (nextBarTrigger ? "Next" : "Now");
+            if (onNextBarTriggerChanged) onNextBarTriggerChanged (nextBarTrigger);
+        };
+
+        layeredToggle.setClickingTogglesState (true);
+        layeredToggle.setButtonText ("Sin");
+        layeredToggle.setTooltip ("Sin = triggering switches the groove; Lay = add slots on top");
+        layeredToggle.onClick = [this]
+        {
+            layeredMode = layeredToggle.getToggleState();
+            layeredToggle.setButtonText (layeredMode ? "Lay" : "Sin");
+            if (onLayeredChanged) onLayeredChanged (layeredMode);
+        };
+
+        addAndMakeVisible (performToggle);
+        addAndMakeVisible (stopButton);
+        addAndMakeVisible (timingToggle);
+        addAndMakeVisible (layeredToggle);
+    }
+
+    void setPerformMode (bool perform)
+    {
+        performMode = perform;
+        performToggle.setToggleState (perform, juce::dontSendNotification);
+        performToggle.setButtonText (perform ? "Perform" : "Edit");
+        repaint();
+    }
+
+    void setNextBarTrigger (bool nextBar)
+    {
+        nextBarTrigger = nextBar;
+        timingToggle.setToggleState (nextBar, juce::dontSendNotification);
+        timingToggle.setButtonText (nextBar ? "Next" : "Now");
+    }
+
+    void setSlotName (int idx, const juce::String& n)
+    {
+        if (idx < 0 || idx >= kNumSlots) return;
+        names[idx] = n;
+        repaint();
+    }
+
+    void setSlotState (int idx, SlotState s)
+    {
+        if (idx < 0 || idx >= kNumSlots) return;
+        states[idx] = s;
+        repaint();
+    }
+
+    void setActiveSlot (int idx)   { setSlotState (idx, SlotState::Active); repaint(); }
+    void setPlayingSlot (int idx)  { setSlotState (idx, SlotState::Playing); repaint(); }
+
+    //==========================================================================
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (2, 2);
+
+        auto ctrlRow = area.removeFromTop (24);
+        performToggle.setBounds (ctrlRow.removeFromLeft (60).reduced (1));
+        stopButton.setBounds  (ctrlRow.removeFromLeft (38).reduced (1));
+        timingToggle.setBounds (ctrlRow.removeFromLeft (40).reduced (1));
+        layeredToggle.setBounds (ctrlRow.removeFromLeft (38).reduced (1));
+
+        area.removeFromTop (2);
+
+        const int cols = 4, rows = 4;
+        const int cellW = area.getWidth()  / cols;
+        const int cellH = area.getHeight() / rows;
+
+        for (int i = 0; i < kNumSlots; ++i)
+        {
+            const int r = i / cols;
+            const int c = i % cols;
+            slotBounds[i] = juce::Rectangle<int> (area.getX() + c * cellW,
+                                                  area.getY() + r * cellH,
+                                                  cellW - 2, cellH - 2);
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (juce::Colour (0xFF1A1A1A));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
+
+        for (int i = 0; i < kNumSlots; ++i)
+        {
+            const auto r = slotBounds[i];
+            if (r.isEmpty()) continue;
+
+            juce::Colour bg;
+            switch (states[i])
+            {
+                case SlotState::Empty:   bg = juce::Colour (0xFF2A2A2A); break;
+                case SlotState::Filled:  bg = juce::Colour (0xFF4A4A4A); break;
+                case SlotState::Active:  bg = juce::Colour (0xFF3A3050); break;
+                case SlotState::Playing: bg = juce::Colour (0xFF006622); break;
+            }
+            g.setColour (bg);
+            g.fillRoundedRectangle (r.toFloat(), 3.0f);
+
+            const bool isActive = (states[i] == SlotState::Active || states[i] == SlotState::Playing);
+            g.setColour (isActive ? juce::Colour (0xFFCC44FF) : juce::Colour (0xFF0A0A0A));
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f, isActive ? 1.5f : 1.0f);
+
+            g.setColour (juce::Colour (0xFF9A9A9A));
+            g.setFont (juce::Font (9.0f, juce::Font::bold));
+            g.drawText (juce::String (i + 1),
+                        r.reduced (3, 2).removeFromTop (12),
+                        juce::Justification::centredLeft);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < kNumSlots; ++i)
+        {
+            if (! slotBounds[i].contains (e.getPosition())) continue;
+
+            if (performMode) { if (onSlotTriggered) onSlotTriggered (i); }
+            else             { if (onSlotSelected)  onSlotSelected (i); }
+            return;
+        }
+    }
+
+    bool hitTest (int x, int y) override
+    {
+        for (auto& r : slotBounds)
+            if (r.contains (x, y)) return true;
+        return true;   // also the toggle/stop row
+    }
+
+private:
+    bool                    performMode    = false;
+    bool                    nextBarTrigger = false;
+    bool                    layeredMode    = false;
+    SlotState               states[kNumSlots];
+    juce::String            names[kNumSlots];
+    juce::Rectangle<int>    slotBounds[kNumSlots];
+    juce::TextButton        performToggle { "Edit" };
+    juce::TextButton        stopButton    { "Stop" };
+    juce::TextButton        timingToggle  { "Now" };
+    juce::TextButton        layeredToggle { "Sin" };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SlotLauncher)
+};

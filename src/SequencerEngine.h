@@ -37,6 +37,7 @@ public:
 
     /** Publish a new pattern snapshot.  The audio thread picks it up next block. */
     void setPattern (std::shared_ptr<const SeqPattern> p);
+    void queuePattern (std::shared_ptr<const SeqPattern> p);   // swap in at the next bar
 
     /** Install or refresh a track's sound.  Shares `sound.audio` — no decode. */
     void setTrackSound (int trackIdx, const SeqSound& sound);
@@ -162,6 +163,9 @@ private:
     // thread publishes a fresh immutable copy on every edit.
     std::shared_ptr<const SeqPattern> pattern;
 
+    // A pattern queued to swap in at the next bar boundary (next-bar slot trigger).
+    std::shared_ptr<const SeqPattern> pendingPattern;
+
     std::atomic<bool>   playing    { false };
     std::atomic<double> playheadUI { 0.0 };   // ticks within the pattern (step view)
     std::atomic<double> playheadSongUI { 0.0 };   // ticks within the song (block view)
@@ -171,6 +175,7 @@ private:
 
     double sampleRate    = 44100.0;
     double playheadPos = 0.0;
+    int    lastBarIdx   = -1;   // detects bar crossings for the next-bar queue
 
     juce::AudioBuffer<float> poolBuffer;   // pre-sized; the pool renders here first
 
@@ -471,6 +476,13 @@ inline void SequencerEngine::setPattern (std::shared_ptr<const SeqPattern> p)
     std::atomic_store (&pattern, std::move (p));
 }
 
+// Queue a pattern to swap in at the next bar boundary.  A next-bar slot trigger
+// keeps the current groove until the bar ends, then cuts to the queued one.
+inline void SequencerEngine::queuePattern (std::shared_ptr<const SeqPattern> p)
+{
+    std::atomic_store (&pendingPattern, std::move (p));
+}
+
 // Halt anything still sounding.  Used by stop() and by start(), so pressing Play
 // always restarts from a clean slate instead of layering over the last run.
 //
@@ -580,6 +592,28 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
                                            double bpm, double masterGain)
 {
     auto snap = std::atomic_load (&pattern);
+
+    // Next-bar slot trigger: swap in the queued pattern when the playhead crosses a
+    // bar boundary of the current pattern.
+    if (snap != nullptr && playing.load (std::memory_order_relaxed))
+    {
+        const double tpb = (double) juce::jmax (1, snap->ticksPerBar());
+        const int bar = (int) std::floor (playheadPos / tpb);
+
+        auto pending = std::atomic_load (&pendingPattern);
+        if (pending != nullptr && bar != lastBarIdx)
+        {
+            std::atomic_store (&pendingPattern, std::shared_ptr<const SeqPattern>());
+            snap = pending;
+            std::atomic_store (&pattern, pending);
+            playheadPos = 0.0;
+            lastBarIdx  = 0;
+        }
+        else
+        {
+            lastBarIdx = bar;
+        }
+    }
     const bool isPlaying = playing.load (std::memory_order_relaxed);
 
     // Collect audition requests first.  They have to sound with the transport

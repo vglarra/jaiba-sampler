@@ -78,6 +78,43 @@ MainComponent::MainComponent()
         toggleGlobalPadPlayback (slotIdx);
     };
 
+    // ── Slot launcher (session-global sequences, replaces the loop pads) ──
+    addAndMakeVisible (slotLauncher);
+    globalLoopColumn.setVisible (false);   // loop pads are superseded by the slots
+
+    slotLauncher.onSlotSelected = [this] (int slotIdx)
+    {
+        setActiveSlot (slotIdx);
+    };
+
+    slotLauncher.onSlotTriggered = [this] (int slotIdx)
+    {
+        triggerSlot (slotIdx);
+    };
+
+    slotLauncher.onStopRequested = [this]
+    {
+        stopSequencer();
+    };
+
+    slotLauncher.onPerformModeChanged = [this] (bool) { /* mode lives in the launcher */ };
+
+    slotLauncher.onNextBarTriggerChanged = [this] (bool nextBar)
+    {
+        nextBarTrigger.store (nextBar, std::memory_order_relaxed);
+    };
+
+    slotLauncher.onLayeredChanged = [this] (bool layered)
+    {
+        layeredMode = layered;
+        if (! layered)   // going single: keep only the active slot playing
+        {
+            for (auto& s : slotPlaying) s = false;
+            slotPlaying[(size_t) gjmManager.activeSlot] = true;
+            rebuildLayeredPattern();
+        }
+    };
+
     padGrid.onPadTriggered = [this] (int padIndex)
     {
         if (!padManager.hasEngine (padIndex)) return;
@@ -1382,7 +1419,7 @@ void MainComponent::resized()
     {
         constexpr int kMeterW       = 68; // two-channel segmented meter width
         constexpr int kMeterGap     = 4;  // gap between meter and card
-        constexpr int kGlobalColW   = 62; // width of GlobalLoopColumn
+        constexpr int kGlobalColW   = 200; // width of the slot launcher (4x4 grid)
         constexpr int kGlobalColGap = 6;  // gap between card and column
 
         auto cardStrip = strip.removeFromTop (dynamicCardH);
@@ -1400,9 +1437,10 @@ void MainComponent::resized()
         levelMeter.setBounds    (startX, cardStrip.getY(), kMeterW, dynamicCardH);
         sampleCard.setBounds    (startX + kMeterW + kMeterGap,
                                   cardStrip.getY(), cardW, dynamicCardH);
-        globalLoopColumn.setBounds (startX + kMeterW + kMeterGap + cardW + kGlobalColGap,
-                                    cardStrip.getY(),
-                                    kGlobalColW, dynamicCardH);
+        slotLauncher.setBounds  (startX + kMeterW + kMeterGap + cardW + kGlobalColGap,
+                                 cardStrip.getY(),
+                                 kGlobalColW, dynamicCardH);
+        globalLoopColumn.setBounds (slotLauncher.getBounds());   // hidden, bounds kept sane
 
         // Fullscreen FFT visualizer overlays exactly the SampleCard area —
         // pad rows above/below and the global loop column stay visible.
@@ -2721,10 +2759,8 @@ void MainComponent::loadKitFromFile (const juce::File& file)
         padManager.padSettings[idx].loadFromXml (*padEl);
     }
 
-    // Per-bank step pattern (self-contained tracks travel with the kit).
-    seqPattern = SeqPattern{};
-    for (auto* seqEl : xml->getChildIterator())
-        if (seqEl->getTagName() == "Sequencer") { seqPattern.loadFromXml (*seqEl); break; }
+    // The sequencer is session-global: loading a kit only swaps pads, so it never
+    // touches the active slot's pattern here.
 
     // Sync per-pad MNFreeze atomics from freshly-loaded PadSettings so the MIDI
     // intercept loop works correctly for all pads, not just the selected one.
@@ -2934,7 +2970,7 @@ void MainComponent::clearAllPadsForNewKit()
     currentKitFile = juce::File{};
     kitIsDirty = false;
     gjmManager.reset();
-    seqPattern = SeqPattern{};
+    seqPattern = gjmManager.sequenceSlots[gjmManager.activeSlot];
     sampleCard.refreshSequencer();
     applyActiveTempo();
     refreshSeqTempoUI();
@@ -2997,12 +3033,10 @@ void MainComponent::clearCurrentBankKit()
     for (int i = 0; i < PadManager::kMaxPads; ++i)
         bank.pads[i] = padManager.padSettings[i];
 
-    // The sequence belongs to the kit -- it is saved per bank in the .jai -- so a
-    // bank clear has to clear it too.  Otherwise the pads are empty while the grid
-    // still holds the old pattern, which is how this was reported.
+    // The sequencer is session-global: clearing a bank only clears its pads, so it
+    // must not wipe the active slot's pattern.
     stopSequencer();
-    seqPattern = SeqPattern{};
-    bank.sequence = SeqPattern{};   // the bank's cache, so a switch back is empty too
+    bank.sequence = SeqPattern{};   // legacy per-bank cache (deprecated)
     sampleCard.refreshSequencer();
     applyClickSettings();
     applyActiveTempo();             // a Kit-tempo bank falls back to the pattern's 120
@@ -3153,6 +3187,40 @@ void MainComponent::finishGjmLoad()
         }
     }
 
+    // Load the active sequence slot, migrating the legacy per-bank sequencer once.
+    {
+        auto hasContent = [] (const SeqPattern& p) -> bool
+        {
+            for (const auto& t : p.tracks)
+                if (! t.hits.empty() || ! t.blocks.empty() || t.sound.hasSound) return true;
+            return false;
+        };
+
+        // One-time migration: if no slot has content yet, adopt the first bank that
+        // still carries a legacy .jai <Sequencer> into slot 0.
+        bool anySlotContent = false;
+        for (const auto& s : gjmManager.sequenceSlots)
+            if (hasContent (s)) { anySlotContent = true; break; }
+
+        if (! anySlotContent)
+        {
+            for (int b = 0; b < GjmManager::kNumBanks; ++b)
+            {
+                if (hasContent (gjmManager.banks[b].sequence))
+                {
+                    gjmManager.sequenceSlots[0] = gjmManager.banks[b].sequence;
+                    gjmManager.slotSourceBank[0] = b;
+                    break;
+                }
+            }
+        }
+
+        seqPattern = gjmManager.sequenceSlots[gjmManager.activeSlot];
+        seqPattern.mode = seqPattern.safeRestoreMode();
+    }
+
+    refreshSlotLauncher();
+
     // Session transport/mix options travel with the .gjm (click sync, Seq level).
     applySeqOptions();
 
@@ -3194,9 +3262,11 @@ void MainComponent::saveGjmToFile (const juce::File& file)
         auto& activeB = gjmManager.banks[gjmManager.activeBank];
         for (int i = 0; i < PadManager::kMaxPads; ++i)
             activeB.pads[i] = padManager.padSettings[i];
-        activeB.sequence = seqPattern;   // Seq-tab edits are part of the session
         activeB.isReady = true;
     }
+
+    // The sequencer belongs to the session now: save the active slot's live pattern.
+    gjmManager.sequenceSlots[gjmManager.activeSlot] = seqPattern;
 
     // For each bank that has samples and no kit file path yet, auto-generate one
     for (int b = 0; b < GjmManager::kNumBanks; ++b)
@@ -3285,7 +3355,6 @@ void MainComponent::switchGjmBank (int bankIdx)
         auto& outgoing = gjmManager.banks[gjmManager.activeBank];
         for (int i = 0; i < PadManager::kMaxPads; ++i)
             outgoing.pads[i] = padManager.padSettings[i];
-        outgoing.sequence = seqPattern;   // persist edits made on the Seq tab
         outgoing.isReady = true;
     }
 
@@ -3295,10 +3364,8 @@ void MainComponent::switchGjmBank (int bankIdx)
     for (int i = 0; i < PadManager::kMaxPads; ++i)
         padManager.padSettings[i] = incoming.pads[i];
 
-    // Swap in the target bank's step pattern and show it on the Seq tab.  A kit
-    // saved while armed must not start recording just because it was loaded.
-    seqPattern = incoming.sequence;
-    seqPattern.mode = seqPattern.safeRestoreMode();
+    // The sequencer is session-global now: bank switch swaps pads only, and the
+    // active slot's pattern stays put.  Just refresh the Seq tab + engine.
     sampleCard.refreshSequencer();
     applySeqMode();
 
@@ -5591,28 +5658,11 @@ void MainComponent::metronomeStandaloneChanged (bool on, double bpm)
     recBpmAtomic.store (bpm, std::memory_order_relaxed);
     recMetronomeOn.store (on, std::memory_order_relaxed);
 
-    // Tempo belongs to the bank's tempo source (D4/D9): a named song, or the
-    // kit's own tempo when the bank is on "Kit".
+    // Tempo belongs to the active sequence slot (session-global) now.
+    if (std::abs (seqPattern.bpm - bpm) > 1e-6)
     {
-        const int g = gjmManager.banks[gjmManager.activeBank].tempoGroup;
-
-        if (g == TempoSourceDefaults::kKitTempo)
-        {
-            if (std::abs (seqPattern.bpm - bpm) > 1e-6)
-            {
-                seqPattern.bpm = bpm;
-                markKitDirty();
-            }
-        }
-        else if (g >= 0 && g < (int) gjmManager.tempoSources.size())
-        {
-            auto& src = gjmManager.tempoSources[(size_t) g];
-            if (std::abs (src.bpm - bpm) > 1e-6)
-            {
-                src.bpm = bpm;
-                markSessionDirty();
-            }
-        }
+        seqPattern.bpm = bpm;
+        markSessionDirty();
     }
 
     // Keep the Rec and Seq tabs' Metro buttons in agreement.
@@ -5678,7 +5728,7 @@ double MainComponent::activeBankTempo() const
     return gjmManager.tempoForBank (gjmManager.activeBank, seqPattern.bpm);
 }
 
-// Resolve the active bank's tempo source into the live clock and both tabs.
+// Slots own their tempo now: the live clock follows the ACTIVE SLOT's bpm.
 // Never while a take is armed — a recording must not have its tempo shift
 // underneath it.
 void MainComponent::applyActiveTempo()
@@ -5686,7 +5736,7 @@ void MainComponent::applyActiveTempo()
     if (recIsActive.load (std::memory_order_relaxed))
         return;
 
-    const double bpm = activeBankTempo();
+    const double bpm = seqPattern.bpm;
     recBpmAtomic.store (bpm, std::memory_order_relaxed);
     sampleCard.setMetronomeBpm (bpm);
 }
@@ -6135,6 +6185,147 @@ void MainComponent::reconcileTrackSounds()
     }
 }
 
+void MainComponent::setActiveSlot (int slotIdx)
+{
+    if (! gjmManager.isLoaded) return;
+    slotIdx = juce::jlimit (0, GjmManager::kNumSlots - 1, slotIdx);
+    if (slotIdx == gjmManager.activeSlot) return;
+
+    // Persist the outgoing slot's live pattern, then load the new one.
+    gjmManager.sequenceSlots[gjmManager.activeSlot] = seqPattern;
+    gjmManager.activeSlot = slotIdx;
+
+    seqPattern = gjmManager.sequenceSlots[slotIdx];
+    seqPattern.mode = seqPattern.safeRestoreMode();
+
+    sampleCard.refreshSequencer();
+    applyActiveTempo();          // the slot owns its tempo
+    applySeqMode();
+    publishSeqPattern();
+    markSessionDirty();
+    refreshSlotLauncher();
+}
+
+void MainComponent::triggerSlot (int slotIdx)
+{
+    if (! gjmManager.isLoaded) return;
+    slotIdx = juce::jlimit (0, GjmManager::kNumSlots - 1, slotIdx);
+
+    // Persist the outgoing slot's live pattern, then load the triggered one.
+    if (slotIdx != gjmManager.activeSlot)
+    {
+        gjmManager.sequenceSlots[gjmManager.activeSlot] = seqPattern;
+        gjmManager.activeSlot = slotIdx;
+        seqPattern = gjmManager.sequenceSlots[slotIdx];
+        seqPattern.mode = seqPattern.safeRestoreMode();
+    }
+
+    sampleCard.refreshSequencer();
+    applyActiveTempo();          // the slot owns its tempo
+    applySeqMode();
+
+    if (layeredMode)
+    {
+        // Layer: toggle this slot in the playing set, then merge all playing slots.
+        slotPlaying[(size_t) slotIdx] = ! slotPlaying[(size_t) slotIdx];
+
+        bool anyPlaying = false;
+        for (auto s : slotPlaying) if (s) { anyPlaying = true; break; }
+        if (! anyPlaying)
+        {
+            stopSequencer();
+        }
+        else
+        {
+            rebuildLayeredPattern();
+            if (! seqEngine.isPlaying())
+                seqEngine.start();
+        }
+    }
+    else
+    {
+        // Single: this is the only slot playing.
+        for (auto& s : slotPlaying) s = false;
+        slotPlaying[(size_t) slotIdx] = true;
+
+        const bool wasPlaying = seqEngine.isPlaying();
+
+        if (nextBarTrigger.load (std::memory_order_relaxed) && wasPlaying)
+        {
+            // Switch at the next bar: keep the current groove until the boundary, then
+            // cut to the queued one.  The track sounds re-install now (they're shared
+            // resident engines), so the last bar briefly plays the old pattern's hits
+            // through the new sounds -- an acceptable trade-off for now.
+            reconcileTrackSounds ();
+
+            for (int t = 0; t < SeqPattern::kTracks; ++t)
+            {
+                seqEngine.setTrackVolume (t, seqPattern.tracks[(size_t) t].volume);
+                seqEngine.setTrackPan    (t, seqPattern.tracks[(size_t) t].pan);
+            }
+            seqEngine.queuePattern (std::make_shared<SeqPattern> (seqPattern));
+        }
+        else
+        {
+            publishSeqPattern();
+            startSequencer();
+        }
+    }
+
+    markSessionDirty();
+    refreshSlotLauncher();
+}
+
+void MainComponent::rebuildLayeredPattern ()
+{
+    // Merge every playing slot's hits into the active slot's pattern.  Track sounds
+    // come from the active slot (all slots usually share the current bank's pads).
+    auto merged = std::make_shared<SeqPattern> (seqPattern);
+
+    for (int i = 0; i < GjmManager::kNumSlots; ++i)
+    {
+        if (! slotPlaying[(size_t) i] || i == gjmManager.activeSlot) continue;
+        const auto& src = gjmManager.sequenceSlots[(size_t) i];
+        for (int t = 0; t < SeqPattern::kTracks; ++t)
+            for (const auto& h : src.tracks[(size_t) t].hits)
+                merged->tracks[(size_t) t].hits.push_back (h);
+    }
+
+    for (auto& tr : merged->tracks)
+        std::sort (tr.hits.begin(), tr.hits.end(),
+                   [] (const SeqHit& a, const SeqHit& b) { return a.tick < b.tick; });
+
+    reconcileTrackSounds();          // install the active slot's sounds into the pool
+    seqEngine.setPattern (merged);
+    for (int t = 0; t < SeqPattern::kTracks; ++t)
+    {
+        seqEngine.setTrackVolume (t, seqPattern.tracks[(size_t) t].volume);
+        seqEngine.setTrackPan    (t, seqPattern.tracks[(size_t) t].pan);
+    }
+}
+
+void MainComponent::refreshSlotLauncher ()
+{
+    auto hasContent = [] (const SeqPattern& p) -> bool
+    {
+        for (const auto& t : p.tracks)
+            if (! t.hits.empty() || ! t.blocks.empty() || t.sound.hasSound) return true;
+        return false;
+    };
+
+    for (int i = 0; i < GjmManager::kNumSlots; ++i)
+    {
+        const bool filled = hasContent (gjmManager.sequenceSlots[(size_t) i]);
+        const bool playing = slotPlaying[(size_t) i] && seqEngine.isPlaying();
+        const bool active  = (i == gjmManager.activeSlot) && ! playing;
+
+        slotLauncher.setSlotState (i, playing ? SlotLauncher::SlotState::Playing
+                                     : (active ? SlotLauncher::SlotState::Active
+                                               : (filled ? SlotLauncher::SlotState::Filled
+                                                         : SlotLauncher::SlotState::Empty)));
+    }
+}
+
 void MainComponent::startSequencer()
 {
     reconcileTrackSounds();
@@ -6156,6 +6347,7 @@ void MainComponent::startSequencer()
 
     seqEngine.start();
     sampleCard.setSeqTransport (true);
+    refreshSlotLauncher();
 
     sampleCard.showTrimToast ("Seq: playing", false);
 }
@@ -6165,6 +6357,8 @@ void MainComponent::stopSequencer()
     seqStartPending.store (false, std::memory_order_release);
     seqEngine.stop();
     sampleCard.setSeqTransport (false);
+    for (auto& s : slotPlaying) s = false;
+    refreshSlotLauncher();
 }
 
 // Session click-sync + the sequencer's own master level + click accent grouping.
@@ -7750,7 +7944,7 @@ void MainComponent::loadLastSession()
 
     // Start with an empty untitled in-memory session — 16 banks, no files, no disk writes.
     gjmManager.reset();
-    seqPattern = SeqPattern{};
+    seqPattern = gjmManager.sequenceSlots[gjmManager.activeSlot];
     sampleCard.refreshSequencer();
     applyActiveTempo();
     refreshSeqTempoUI();

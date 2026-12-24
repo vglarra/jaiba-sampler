@@ -88,9 +88,16 @@ public:
 
     static constexpr int kNumBanks      = 16;
     static constexpr int kNumGlobalPads = 5;   // persistent loop pads in .gjm file
+    static constexpr int kNumSlots      = 16;  // session-global sequence slots
 
     std::array<GjmBank, kNumBanks> banks;
     PadSettings globalPads[kNumGlobalPads];    // saved/loaded from <GlobalLoopPads> section
+
+    // Session-global sequence slots (Koala-style).  Each is a full SeqPattern, so
+    // the session -- not the bank -- carries the grooves.  Banks only carry pads.
+    std::array<SeqPattern, kNumSlots> sequenceSlots;
+    std::array<int,        kNumSlots> slotSourceBank;   // bank a slot was created from (-1 = none)
+    int activeSlot = 0;
 
     // Session tempos ("songs").  Always holds at least one entry: index 0 is the
     // default every bank starts on, which is what makes a session behave as one
@@ -114,6 +121,9 @@ public:
     void reset()
     {
         for (auto& b : banks) b.reset();
+        for (auto& s : sequenceSlots) s = SeqPattern{};
+        for (auto& b : slotSourceBank) b = -1;
+        activeSlot = 0;
         tempoSources.clear();
         tempoSources.push_back (TempoSource{ "Song 1", 120.0 });
         for (int i = 0; i < kNumGlobalPads; ++i)
@@ -214,6 +224,10 @@ public:
         for (auto& b : banks)
             b.reset();
 
+        for (auto& s : sequenceSlots) s = SeqPattern{};
+        for (auto& b : slotSourceBank) b = -1;
+        activeSlot = 0;
+
         // Default tempo source; replaced below if the session defines <Tempos>.
         tempoSources.clear();
         tempoSources.push_back (TempoSource{ "Song 1", 120.0 });
@@ -264,6 +278,20 @@ public:
                     if (idx < 0 || idx >= kNumGlobalPads) continue;
                     globalPads[idx].loadFromXml (*padEl);
                     globalPads[idx].padIndex = kNumBanks + idx;
+                }
+            }
+            else if (bankEl->getTagName() == "Slots")
+            {
+                activeSlot = juce::jlimit (0, kNumSlots - 1,
+                                           bankEl->getIntAttribute ("active", 0));
+                for (auto* s : bankEl->getChildIterator())
+                {
+                    if (s->getTagName() != "Slot") continue;
+                    const int idx = s->getIntAttribute ("index", -1);
+                    if (idx < 0 || idx >= kNumSlots) continue;
+                    slotSourceBank[idx] = s->getIntAttribute ("bank", -1);
+                    for (auto* seqEl : s->getChildIterator())
+                        if (seqEl->getTagName() == "Sequencer") { sequenceSlots[idx].loadFromXml (*seqEl); break; }
                 }
             }
         }
@@ -342,6 +370,20 @@ public:
             globalPads[i].saveToXml (*padEl);
         }
 
+        // Session-global sequence slots.
+        {
+            auto* slotsEl = root->createNewChildElement ("Slots");
+            slotsEl->setAttribute ("active", activeSlot);
+            for (int i = 0; i < kNumSlots; ++i)
+            {
+                auto* slotEl = slotsEl->createNewChildElement ("Slot");
+                slotEl->setAttribute ("index", i);
+                slotEl->setAttribute ("bank", slotSourceBank[i]);
+                auto* seqEl = slotEl->createNewChildElement ("Sequencer");
+                sequenceSlots[i].saveToXml (*seqEl);
+            }
+        }
+
         return root->writeTo (file);
     }
 
@@ -374,10 +416,8 @@ public:
             b.pads[i].saveToXml (*padEl);
         }
 
-        // Per-bank step pattern travels with the kit.
-        auto* seqEl = root->createNewChildElement ("Sequencer");
-        b.sequence.saveToXml (*seqEl);
-
+        // The sequencer is session-global now, so a bank kit no longer stores a
+        // <Sequencer>.  parseKit() still reads one for one-time migration.
         root->writeTo (kitFile);
         b.isReady = true;
         return kitFile;

@@ -277,6 +277,10 @@ private:
     void reconcileTrackSounds ();                // adopt pad buffers for stored-but-unloaded tracks
     void startSequencer ();
     void stopSequencer ();
+    void setActiveSlot (int slotIdx);              // save current slot, switch the live pattern to another
+    void triggerSlot (int slotIdx);                // perform: switch groove (and tempo) live
+    void refreshSlotLauncher ();                   // update the launcher's empty/filled/active/playing states
+    void rebuildLayeredPattern ();                 // merge all playing slots into one pattern and publish
     void applySeqOptions ();                     // session click-sync + sequencer master level
     void setSeqSyncEnabled (bool on);
     void setSeqMasterVolume (float volume);
@@ -508,6 +512,7 @@ private:
     GlobalControlsBar globalControlsBar;
     TrianglePadGrid   padGrid;
     GlobalLoopColumn  globalLoopColumn;
+    SlotLauncher      slotLauncher;
 
     // UI Components
 
@@ -922,6 +927,7 @@ private:
     std::atomic<int>     clickBeatsPerBar    { 4 };      // metronome accent grouping
     std::atomic<int>     clickDenominator    { 4 };      // metronome accent grouping
     std::atomic<bool>    seqRecording        { false };  // Record mode + unlocked
+    std::atomic<bool>    nextBarTrigger      { false };  // slot trigger: switch at the next bar
     std::atomic<int64_t> recBeatSampleOffset { 0 };      // WAV samples before beat 0
 
     // Message-thread-only parameters (written before arming)
@@ -974,6 +980,10 @@ private:
     // preference, not per-pad). Initialised from the saved settings.
     double globalZoomLevel = 1.0;
     bool   seqMaximized = false;   // Seq tab: sample card fills the window
+
+    // Slot launcher state: layered = several slots play at once; single = one groove.
+    bool   layeredMode = false;
+    std::array<bool, GjmManager::kNumSlots> slotPlaying {};
 
     UiTheme uiTheme = UiTheme::Dark;
     // SafePointer, not raw Label*: some labels (tooltips, transient dialogs)

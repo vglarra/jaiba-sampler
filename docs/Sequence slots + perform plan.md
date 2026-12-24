@@ -73,6 +73,12 @@ groove/sounds while the pads become the new bank's percussion.
 - Tap a slot = select for editing; while playing = trigger it.
 - Slot states: empty / has-content / active / playing.
 - Immediate vs next-bar trigger toggle.
+- Layered ("Lay") vs single ("Sin") toggle: layered merges the playing slots' hits
+  (sounds come from the active slot).
+
+**Deferred:** true per-slot × per-track voice pools, so layered slots can use
+*different* sounds on the *same* track number. Not needed while slots share the
+current bank's pad sounds.
 
 **Acceptance:** trigger slots live with no hiccup; groove switches on the chosen
 timing while pads keep playing percussion on top.
