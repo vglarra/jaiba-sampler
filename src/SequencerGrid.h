@@ -49,6 +49,17 @@ struct SeqThickSliderLAF : public juce::LookAndFeel_V4
     }
 };
 
+// The panel is touch-first, so keyboard focus is never useful -- and JUCE paints a
+// "blue line rectangle" focus outline around whatever control has focus.  This LAF
+// suppresses that outline entirely.
+struct SeqNoFocusLAF : public juce::LookAndFeel_V4
+{
+    std::unique_ptr<juce::FocusOutline> createFocusOutlineForComponent (juce::Component&) override
+    {
+        return nullptr;
+    }
+};
+
 class SeqControlPanel : public juce::Component,
                         private juce::Timer
 {
@@ -117,6 +128,7 @@ public:
     std::function<void ()>     onPlayRequested;
     std::function<void ()>     onStopRequested;
     std::function<double ()>   getPlayheadTicks;   // ticks, for the playhead column
+    std::function<double ()>   getPlayheadSongTicks;   // song ticks, for the block view
 
     // Session transport/mix options.
     std::function<void (bool)>  onSyncClickToggled;   // lock the click to the sequencer
@@ -127,6 +139,7 @@ public:
     std::function<void (int)> onAuditionEndTrack;              // preview stop
     std::function<void ()>      onEraseRequested;     // steps only
     std::function<void ()>      onClearRequested;     // steps + settings
+    std::function<void ()>      onFromPadsRequested;  // clear tracks + recapture from pads
 
     SeqControlPanel();
     ~SeqControlPanel() override = default;
@@ -158,6 +171,7 @@ public:
     void repaintGrid()
     {
         gridCanvas.repaint();
+        blockCanvas.repaint();
         headerCanvas.repaint();
         ruler.repaint();
     }
@@ -264,6 +278,376 @@ private:
     };
 
     //==========================================================================
+    // Block (arrangement) view: the song timeline, one row per track, where each
+    // track holds a list of blocks.  Click empty space to add a block; drag the
+    // left half to move it, the right half to change its loop count.  Right-click
+    // a block for duplicate / edit-section / delete.  Zoom scales the bars; Snap
+    // (Free = off) quantises.
+    class BlockCanvas : public juce::Component,
+                        public juce::SettableTooltipClient
+    {
+    public:
+        SeqPattern* pattern = nullptr;
+        int rowH = kRowHDefault;
+        bool editable = true;
+        float zoom = 1.0f;
+        std::function<void()> onEdited;
+        std::function<void (int)> onAudition;
+        std::function<void (int)> onAuditionEnd;
+        std::function<void (int, int)> onEditBlock;   // row, block index
+
+        int barW() const { return juce::jmax (24, juce::roundToInt (96.0f * zoom)); }
+        int ticksPerBar() const { return pattern != nullptr ? juce::jmax (1, pattern->ticksPerBar()) : 3840; }
+        int songBars() const
+        {
+            return pattern != nullptr ? juce::jmax (1, pattern->songLengthTicks() / ticksPerBar()) : 1;
+        }
+        int songWidth() const { return songBars() * barW(); }
+
+        int rowAt (int y) const
+        {
+            if (y < 0) return -1;
+            const int r = y / juce::jmax (1, rowH);
+            return (r >= 0 && r < SeqPattern::kTracks) ? r : -1;
+        }
+
+        void setPlayheadBars (double bars)
+        {
+            const double c = juce::jmax (-1.0, bars);
+            if (std::abs (c - playheadBars) < 0.01) return;
+            playheadBars = c;
+            repaint();
+        }
+
+        int blockAt (int row, int x) const
+        {
+            if (pattern == nullptr || row < 0) return -1;
+            const auto& blocks = pattern->tracks[(size_t) row].blocks;
+            const int tpb = ticksPerBar();
+            const int bw  = barW();
+            const int totalTks = pattern->totalTicks();
+
+            for (int i = (int) blocks.size() - 1; i >= 0; --i)   // topmost first
+            {
+                const auto& b = blocks[(size_t) i];
+                const int lengthTks = b.lengthTick > 0 ? b.lengthTick : totalTks;
+                const float left  = (float) ((double) b.posTick * (double) bw / (double) tpb);
+                const float right = (float) ((double) (b.posTick + lengthTks * b.loopCount)
+                                             * (double) bw / (double) tpb);
+                if ((float) x >= left && (float) x <= right) return i;
+            }
+            return -1;
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            if (pattern == nullptr) return;
+
+            const int bw     = barW();
+            const int tpb    = ticksPerBar();
+            const int width  = songWidth();
+            const int height = SeqPattern::kTracks * rowH;
+            const int totalTks = pattern->totalTicks();
+
+            g.fillAll (juce::Colour (0xFF1B1B1B));
+
+            for (int r = 0; r < SeqPattern::kTracks; ++r)
+            {
+                const int y = r * rowH;
+                g.setColour ((r % 2) ? juce::Colour (0xFF202020) : juce::Colour (0xFF252525));
+                g.fillRect (0, y, width, rowH);
+
+                const auto& tr = pattern->tracks[(size_t) r];
+                auto col = juce::Colour (0xFF00CF7F);
+                if (tr.mute) col = col.withSaturation (0.15f);
+
+                for (const auto& b : tr.blocks)
+                {
+                    const int    lengthTks  = b.lengthTick > 0 ? b.lengthTick : totalTks;
+                    const double posBar     = (double) b.posTick / (double) tpb;
+                    const double lengthBars = (double) lengthTks / (double) tpb;
+                    const double spanBars   = lengthBars * (double) b.loopCount;
+
+                    const float left  = (float) (posBar * (double) bw);
+                    const float right = (float) ((posBar + spanBars) * (double) bw);
+                    if (right < 0.0f || left > (float) width) continue;
+
+                    const float drawLeft  = juce::jmax (0.0f, left);
+                    const float drawRight = juce::jmin ((float) width, right);
+
+                    g.setColour (col.withAlpha (0.26f));
+                    g.fillRoundedRectangle (juce::Rectangle<float> (drawLeft + 1.0f, (float) (y + 3),
+                                                                    drawRight - drawLeft - 2.0f, (float) (rowH - 6)), 3.0f);
+                    g.setColour (col.withAlpha (0.9f));
+                    g.drawRoundedRectangle (juce::Rectangle<float> (drawLeft + 1.0f, (float) (y + 3),
+                                                                    drawRight - drawLeft - 2.0f, (float) (rowH - 6)), 3.0f, 1.5f);
+
+                    // Loop boundaries inside the block.
+                    if (b.loopCount > 1 && lengthBars > 0.0)
+                    {
+                        g.setColour (col.withAlpha (0.55f));
+                        for (int L = 1; L < b.loopCount; ++L)
+                        {
+                            const float lx = (float) ((posBar + lengthBars * (double) L) * (double) bw);
+                            if (lx > drawLeft && lx < drawRight)
+                                g.drawVerticalLine ((int) lx, y + 3, y + rowH - 3);
+                        }
+                    }
+
+                    // Loop count label.
+                    if (drawRight - drawLeft > 44.0f)
+                    {
+                        g.setColour (juce::Colour (0xFF10341F));
+                        g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
+                        g.drawText ("x" + juce::String (b.loopCount),
+                                    juce::Rectangle<int> ((int) drawLeft + 4, y + 2, 40, rowH - 4),
+                                    juce::Justification::centredLeft, false);
+                    }
+                }
+            }
+
+            // Vertical subdivision grid: bar (bright), beat (medium), and the snap
+            // resolution's subdivisions (dim).  This is what shows where a block
+            // will land when snapping is on.
+            const int subTicks  = juce::jmax (1, pattern->ticksPerStep());
+            const int beatTicks = juce::jmax (1, tpb / juce::jmax (1, pattern->sigNum));
+            const int songTks   = pattern->songLengthTicks();
+
+            for (int tick = 0; tick <= songTks; tick += subTicks)
+            {
+                const int x = (int) std::llround ((double) tick * (double) bw / (double) tpb);
+                if (x < 0 || x > width) continue;
+
+                if (tick % tpb == 0)           g.setColour (juce::Colour (0xFF5A5A5A));   // bar
+                else if (tick % beatTicks == 0) g.setColour (juce::Colour (0xFF3E3E3E));  // beat
+                else                           g.setColour (juce::Colour (0xFF2A2A2A));   // subdivision
+
+                g.drawVerticalLine (x, 0.0f, (float) height);
+            }
+
+            // Horizontal separators.
+            g.setColour (juce::Colour (0xFF2E2E2E));
+            for (int r = 1; r < SeqPattern::kTracks; ++r)
+                g.drawHorizontalLine (r * rowH, 0.0f, (float) width);
+
+            // Playhead at the song position.
+            if (playheadBars >= 0.0)
+            {
+                const int x = (int) (playheadBars * (double) bw);
+                g.setColour (juce::Colour (0x33FFFFFF));
+                g.fillRect (x, 0, 2, height);
+                g.setColour (juce::Colour (0xAAFFFFFF));
+                g.drawVerticalLine (x, 0.0f, (float) height);
+            }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (pattern == nullptr) return;
+            const int row = rowAt (e.y);
+            if (row < 0) return;
+
+            // Preview the track, like the step view does.
+            if (! pattern->locked && onAudition)
+            {
+                auditionRow = row;
+                onAudition (row);
+            }
+
+            if (! editable) return;
+
+            const int idx = blockAt (row, e.x);
+
+            if (e.mods.isPopupMenu())
+            {
+                if (idx >= 0) showBlockMenu (row, idx, e);
+                return;
+            }
+
+            const int tpb = ticksPerBar();
+            const int bw  = barW();
+            const int totalTks = pattern->totalTicks();
+
+            if (idx >= 0)
+            {
+                const auto& b = pattern->tracks[(size_t) row].blocks[(size_t) idx];
+                const int lengthTks = b.lengthTick > 0 ? b.lengthTick : totalTks;
+                const float left  = (float) ((double) b.posTick * (double) bw / (double) tpb);
+                const float right = (float) ((double) (b.posTick + lengthTks * b.loopCount)
+                                             * (double) bw / (double) tpb);
+
+                dragRow       = row;
+                dragBlockIdx  = idx;
+                dragLeftEdge  = (float) e.x < (left + right) * 0.5f;
+                dragging      = false;
+                pressX        = e.x;
+                pressPosTick  = b.posTick;
+                pressLoopCount = b.loopCount;
+            }
+            else
+            {
+                // Add a block (full pattern, one loop) at the clicked position.
+                int pos = (int) std::llround ((double) e.x * (double) tpb / (double) bw);
+                if (pattern->snap != SeqSnap::Free) pos = pattern->snapTick (pos);
+                pos = juce::jmax (0, pos);
+
+                SeqTrackClip nb;
+                nb.startTick  = 0;
+                nb.lengthTick = 0;      // full pattern
+                nb.loopCount  = 1;
+                nb.posTick    = pos;
+                pattern->tracks[(size_t) row].blocks.push_back (nb);
+
+                repaint();
+                if (onEdited) onEdited();
+            }
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (pattern == nullptr || dragRow < 0 || dragBlockIdx < 0 || ! editable) return;
+
+            const int dx = e.x - pressX;
+            if (! dragging && std::abs (dx) < 3) return;
+            dragging = true;
+
+            const int tpb = ticksPerBar();
+            const int bw  = barW();
+            const int totalTks = pattern->totalTicks();
+            auto& blocks = pattern->tracks[(size_t) dragRow].blocks;
+            if (dragBlockIdx >= (int) blocks.size()) return;
+            auto& b = blocks[(size_t) dragBlockIdx];
+            const int lengthTks = b.lengthTick > 0 ? b.lengthTick : totalTks;
+
+            const double dTicks = (double) dx * (double) tpb / (double) bw;
+
+            if (dragLeftEdge)
+            {
+                // Move the whole block.
+                int pos = pressPosTick + (int) std::llround (dTicks);
+                if (pattern->snap != SeqSnap::Free) pos = pattern->snapTick (pos);
+                b.posTick = juce::jmax (0, pos);
+            }
+            else
+            {
+                // Resize: change the loop count in whole loops.
+                const int delta = (int) std::llround (dTicks / (double) lengthTks);
+                b.loopCount = juce::jmax (1, pressLoopCount + delta);
+            }
+
+            repaint();
+            if (onEdited) onEdited();
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (auditionRow >= 0)
+            {
+                if (onAuditionEnd) onAuditionEnd (auditionRow);
+                auditionRow = -1;
+            }
+
+            // Double-tap to delete (touch-friendly, same gesture as the step view).
+            if (! dragging && dragRow >= 0 && dragBlockIdx >= 0)
+            {
+                const auto now = juce::Time::currentTimeMillis();
+                const auto timeout = (juce::int64) juce::jmax (250, juce::MouseEvent::getDoubleClickTimeout());
+
+                const bool doubleTap = (dragRow == lastTapRow
+                                        && dragBlockIdx == lastTapBlockIdx
+                                        && lastTapMs > 0
+                                        && now - lastTapMs < timeout);
+
+                if (doubleTap)
+                {
+                    deleteBlock (dragRow, dragBlockIdx);
+                    lastTapRow      = -1;
+                    lastTapBlockIdx = -1;
+                    lastTapMs       = 0;
+                }
+                else
+                {
+                    lastTapRow      = dragRow;
+                    lastTapBlockIdx = dragBlockIdx;
+                    lastTapMs       = now;
+                }
+            }
+            else if (dragging)
+            {
+                lastTapRow      = -1;
+                lastTapBlockIdx = -1;
+                lastTapMs       = 0;
+            }
+
+            dragRow      = -1;
+            dragBlockIdx = -1;
+            dragging     = false;
+            dragLeftEdge = false;
+        }
+
+    private:
+        double playheadBars = -1.0;
+        int    dragRow      = -1;
+        int    dragBlockIdx = -1;
+        bool   dragLeftEdge = false;
+        bool   dragging     = false;
+        int    pressX       = 0;
+        int    pressPosTick = 0;
+        int    pressLoopCount = 1;
+        int    auditionRow  = -1;
+
+        // Double-tap-to-delete tracking.
+        int         lastTapRow      = -1;
+        int         lastTapBlockIdx = -1;
+        juce::int64 lastTapMs       = 0;
+
+        void showBlockMenu (int row, int idx, const juce::MouseEvent& e)
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Duplicate");
+            m.addItem (2, "Edit section...");
+            m.addSeparator();
+            m.addItem (3, "Delete");
+
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (
+                                 juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 1, 1)),
+                [this, row, idx] (int r)
+                {
+                    if (r == 1)      duplicateBlock (row, idx);
+                    else if (r == 2) { if (onEditBlock) onEditBlock (row, idx); }
+                    else if (r == 3) deleteBlock (row, idx);
+                });
+        }
+
+        void duplicateBlock (int row, int idx)
+        {
+            if (pattern == nullptr || row < 0 || idx < 0) return;
+            auto& blocks = pattern->tracks[(size_t) row].blocks;
+            if (idx >= (int) blocks.size()) return;
+
+            SeqTrackClip copy = blocks[(size_t) idx];
+            const int totalTks = pattern->totalTicks();
+            const int lengthTks = copy.lengthTick > 0 ? copy.lengthTick : totalTks;
+            copy.posTick = copy.posTick + lengthTks * copy.loopCount;   // right after the original
+            blocks.insert (blocks.begin() + idx + 1, copy);
+
+            repaint();
+            if (onEdited) onEdited();
+        }
+
+        void deleteBlock (int row, int idx)
+        {
+            if (pattern == nullptr || row < 0 || idx < 0) return;
+            auto& blocks = pattern->tracks[(size_t) row].blocks;
+            if (idx >= (int) blocks.size()) return;
+
+            blocks.erase (blocks.begin() + idx);
+            repaint();
+            if (onEdited) onEdited();
+        }
+    };
+
+    //==========================================================================
     // Fixed row header: number, sample name, volume (drag), mute.
     class HeaderCanvas : public juce::Component,
                          public juce::SettableTooltipClient
@@ -305,8 +689,10 @@ private:
         SeqPattern* pattern = nullptr;
         int scrollX = 0;
         float zoom = 1.0f;   // mirrors SeqControlPanel::gridZoom
+        bool blockView = false;   // bar labels instead of step/beat ticks
 
         int stepW() const { return juce::jmax (4, juce::roundToInt ((float) kStepW * zoom)); }
+        int barW()  const { return juce::jmax (24, juce::roundToInt (96.0f * zoom)); }
 
         void paint (juce::Graphics& g) override;
     };
@@ -388,11 +774,13 @@ private:
     juce::TextButton songMenuButton { "..." }; // rename / delete the current song
     juce::TextButton modeButton { "Live" };
     juce::TextButton lockButton { "Lock" };
+    juce::TextButton viewButton { "Blocks" };   // toggle Step / Block (arrangement) view
 
     // Session options: click phase sync + the sequencer's master level.
     juce::TextButton syncButton { "Sync" };
     juce::Label      seqVolumeLabel;
     SeqThickSliderLAF thickSliderLaf;
+    SeqNoFocusLAF     noFocusLaf;   // suppresses JUCE's blue keyboard-focus outline
     juce::Slider     seqVolumeSlider;
 
     // Metronome accent grouping.
@@ -402,6 +790,7 @@ private:
     // setup and only removes the steps; Reset wipes the setup too.
     juce::TextButton eraseButton { "Erase" };
     juce::TextButton clearButton { "Reset" };
+    juce::TextButton fromPadsButton { "From Pads" };
     juce::TextButton maxButton   { "Max" };
 
     // Grid zoom — widen/narrow each step.  Double-click the readout to reset to 1x.
@@ -414,6 +803,107 @@ private:
     juce::TextButton zoomOutButton { "-" };
     juce::TextButton zoomInButton  { "+" };
     ZoomLabel        zoomLabel;
+
+    //==========================================================================
+    // Per-block section editor, shown in a dialog: which bars of the pattern a
+    // block plays, how many times it loops, and where it sits on the timeline.
+    class ClipEditor : public juce::Component
+    {
+    public:
+        SeqPattern* pattern = nullptr;
+        int  row = 0;
+        int  blockIdx = 0;
+        std::function<void()> onChanged;
+
+        juce::Slider startSlider, lengthSlider, loopSlider, posSlider;
+        juce::Label   startLabel,  lengthLabel,  loopLabel,  posLabel;
+
+        ClipEditor()
+        {
+            auto setup = [this] (juce::Slider& s, juce::Label& l, const juce::String& name,
+                                 double minV, double maxV, double v)
+            {
+                l.setText (name, juce::dontSendNotification);
+                l.setJustificationType (juce::Justification::centredLeft);
+                l.setFont (juce::Font (juce::FontOptions (12.0f)));
+                l.setColour (juce::Label::textColourId, juce::Colour (0xFF222222));
+                addAndMakeVisible (l);
+
+                s.setSliderStyle (juce::Slider::LinearHorizontal);
+                s.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 52, 22);
+                s.setRange (minV, maxV, 1.0);
+                s.setValue (v, juce::dontSendNotification);
+                addAndMakeVisible (s);
+                s.onValueChange = [this] { commit(); };
+            };
+
+            setup (startSlider,  startLabel,  "Start bar",  1.0, 32.0, 1.0);
+            setup (lengthSlider, lengthLabel, "Length (bars)", 1.0, 32.0, 2.0);
+            setup (loopSlider,   loopLabel,   "Loop count", 1.0, 64.0, 1.0);
+            setup (posSlider,    posLabel,    "Position (bar)", 1.0, 64.0, 1.0);
+        }
+
+        SeqTrackClip* block()
+        {
+            if (pattern == nullptr || row < 0 || blockIdx < 0) return nullptr;
+            auto& blocks = pattern->tracks[(size_t) row].blocks;
+            return (blockIdx < (int) blocks.size()) ? &blocks[(size_t) blockIdx] : nullptr;
+        }
+
+        void refresh()
+        {
+            auto* b = block();
+            if (b == nullptr) return;
+            const int tpb  = juce::jmax (1, pattern->ticksPerBar());
+            const int bars = juce::jmax (1, pattern->bars);
+
+            startSlider.setRange (1.0, (double) bars, 1.0);
+            lengthSlider.setRange (1.0, (double) bars, 1.0);
+            startSlider.setValue ((double) (b->startTick / tpb) + 1.0, juce::dontSendNotification);
+            lengthSlider.setValue ((double) ((b->lengthTick > 0 ? b->lengthTick
+                                                               : pattern->totalTicks()) / tpb),
+                                   juce::dontSendNotification);
+            loopSlider.setValue ((double) b->loopCount, juce::dontSendNotification);
+            posSlider.setValue ((double) (b->posTick / tpb) + 1.0, juce::dontSendNotification);
+        }
+
+        void commit()
+        {
+            auto* b = block();
+            if (b == nullptr) return;
+            const int tpb = juce::jmax (1, pattern->ticksPerBar());
+
+            b->startTick = juce::jlimit (0, pattern->totalTicks() - tpb,
+                                         juce::roundToInt (startSlider.getValue() - 1.0) * tpb);
+            const int maxLen = juce::jmax (tpb, pattern->totalTicks() - b->startTick);
+            b->lengthTick = juce::jlimit (tpb, maxLen,
+                                          juce::roundToInt (lengthSlider.getValue()) * tpb);
+            b->loopCount  = juce::roundToInt (loopSlider.getValue());
+            b->posTick    = juce::roundToInt (posSlider.getValue() - 1.0) * tpb;
+
+            if (onChanged) onChanged();
+        }
+
+        void resized() override
+        {
+            auto b = getLocalBounds().reduced (14, 12);
+
+            auto rowFor = [&b] (juce::Label& l, juce::Slider& s)
+            {
+                auto r = b.removeFromTop (30);
+                l.setBounds (r.removeFromLeft (108));
+                s.setBounds (r);
+                b.removeFromTop (5);
+            };
+
+            rowFor (startLabel,  startSlider);
+            rowFor (lengthLabel, lengthSlider);
+            rowFor (loopLabel,   loopSlider);
+            rowFor (posLabel,    posSlider);
+        }
+    };
+
+    void showClipEditor (int row, int blockIdx);
 
     /** The time signatures offered, in menu order. */
     static juce::StringArray timeSigChoices()
@@ -437,9 +927,11 @@ private:
 
     SeqViewport  gridViewport;
     GridCanvas   gridCanvas;
+    BlockCanvas  blockCanvas;
     HeaderCanvas headerCanvas;
     Ruler        ruler;
 
+    bool blockView = false;   // true = show the block (arrangement) view
     int rowH = kRowHDefault;   // computed in resized() from the space available
 
     void timerCallback() override;
@@ -452,6 +944,9 @@ private:
 //==============================================================================
 inline SeqControlPanel::SeqControlPanel()
 {
+    // No keyboard-focus outlines anywhere in this touch-first panel.
+    setLookAndFeel (&noFocusLaf);
+
     auto styleBtn = [](juce::TextButton& b, juce::Colour on)
     {
         b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF3A3A3A));
@@ -652,6 +1147,23 @@ inline SeqControlPanel::SeqControlPanel()
     };
     addAndMakeVisible (lockButton);
 
+    // ---- Step / Block view toggle ----
+    viewButton.setClickingTogglesState (true);
+    viewButton.setTooltip ("Toggle the step sequencer and the block (arrangement) view");
+    styleBtn (viewButton, juce::Colour (0xFF6A4A00));
+    viewButton.onClick = [this]
+    {
+        blockView = viewButton.getToggleState();
+        viewButton.setButtonText (blockView ? "Steps" : "Blocks");
+        gridViewport.setViewedComponent (blockView ? static_cast<juce::Component*> (&blockCanvas)
+                                                   : static_cast<juce::Component*> (&gridCanvas), false);
+        resized();
+        gridCanvas.repaint();
+        blockCanvas.repaint();
+        ruler.repaint();
+    };
+    addAndMakeVisible (viewButton);
+
     // ---- Metronome (copied from the Rec tab, two-way synced) ----
     metronomeButton.setButtonText ("Metro");
     metronomeButton.setClickingTogglesState (true);
@@ -762,6 +1274,14 @@ inline SeqControlPanel::SeqControlPanel()
     clearButton.onClick = [this] { if (onClearRequested) onClearRequested(); };
     addAndMakeVisible (clearButton);
 
+    fromPadsButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF2A3A4A));
+    fromPadsButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFC0D0E0));
+    fromPadsButton.setTooltip ("Start from pads: clear all tracks (blocks, steps and sounds) "
+                               "and re-capture each track's sound from its pad.  Keeps tempo, "
+                               "bars and signature.");
+    fromPadsButton.onClick = [this] { if (onFromPadsRequested) onFromPadsRequested(); };
+    addAndMakeVisible (fromPadsButton);
+
     // ---- Tap tempo (same accumulator as the Rec tab) ----
     tapButton.setButtonText ("Tap");
     tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF4A3A00));
@@ -778,6 +1298,17 @@ inline SeqControlPanel::SeqControlPanel()
     gridCanvas.onEdited = [this] { notifyEdited(); };
     gridCanvas.onAudition = [this] (int row) { if (onAuditionTrack) onAuditionTrack (row); };
     gridCanvas.onAuditionEnd = [this] (int row) { if (onAuditionEndTrack) onAuditionEndTrack (row); };
+
+    // ---- Block view ----
+    blockCanvas.pattern = nullptr;
+    blockCanvas.setTooltip ("Click empty space to add a block.  Drag the left half to move it, "
+                            "the right half to change its loop count.  Double-tap or right-click a "
+                            "block to delete / duplicate / edit.  Snap (Free = off) quantises, "
+                            "zoom resizes bars.");
+    blockCanvas.onEdited = [this] { notifyEdited(); resized(); };
+    blockCanvas.onAudition = [this] (int row) { if (onAuditionTrack) onAuditionTrack (row); };
+    blockCanvas.onAuditionEnd = [this] (int row) { if (onAuditionEndTrack) onAuditionEndTrack (row); };
+    blockCanvas.onEditBlock = [this] (int row, int idx) { showClipEditor (row, idx); };
 
     headerCanvas.onEdited = [this] { notifyEdited(); };
     headerCanvas.setTooltip ("Drag the % up/down for the track level, the L/R cell "
@@ -814,6 +1345,7 @@ inline void SeqControlPanel::setPattern (SeqPattern* p)
 {
     pattern = p;
     gridCanvas.pattern   = p;
+    blockCanvas.pattern  = p;
     headerCanvas.pattern = p;
     ruler.pattern        = p;
     rebuild();
@@ -922,6 +1454,37 @@ inline void SeqControlPanel::showTrackMenu (int row, int screenX, int screenY)
         });
 }
 
+//==============================================================================
+inline void SeqControlPanel::showClipEditor (int row, int blockIdx)
+{
+    if (pattern == nullptr || row < 0 || row >= SeqPattern::kTracks) return;
+    if (blockIdx < 0 || blockIdx >= (int) pattern->tracks[(size_t) row].blocks.size()) return;
+
+    auto* ed = new ClipEditor();
+    ed->pattern  = pattern;
+    ed->row      = row;
+    ed->blockIdx = blockIdx;
+    ed->setSize (380, 190);
+    ed->refresh();
+    ed->onChanged = [this]
+    {
+        headerCanvas.repaint();
+        gridCanvas.repaint();
+        blockCanvas.repaint();
+        notifyEdited();                       // mark dirty + republish the pattern
+        resized();                            // song length may have changed
+    };
+
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (ed);
+    o.dialogTitle = "Block — Track " + juce::String (row + 1);
+    o.dialogBackgroundColour = juce::Colour (0xFFCECECE);
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
+}
+
 inline void SeqControlPanel::refreshMode()
 {
     if (pattern == nullptr) return;
@@ -945,8 +1508,10 @@ inline void SeqControlPanel::refreshMode()
     barsBox.setEnabled (editable);
     sigBox .setEnabled (editable);
 
-    gridCanvas.editable = editable;
+    gridCanvas.editable  = editable;
+    blockCanvas.editable = editable;
     gridCanvas.repaint();
+    blockCanvas.repaint();
 
     modeButton.setTooltip (juce::String (seqModeName (pattern->mode))
                            + (pattern->locked ? " (locked)" : "")
@@ -980,6 +1545,12 @@ inline void SeqControlPanel::timerCallback()
 {
     if (getPlayheadTicks)
         gridCanvas.setPlayheadTicks (getPlayheadTicks());
+
+    if (getPlayheadSongTicks && pattern != nullptr)
+    {
+        const int tpb = juce::jmax (1, pattern->ticksPerBar());
+        blockCanvas.setPlayheadBars (getPlayheadSongTicks() / (double) tpb);
+    }
 }
 
 inline void SeqControlPanel::GridCanvas::setPlayheadTicks (double ticks)
@@ -1071,13 +1642,15 @@ inline void SeqControlPanel::setZoom (float z)
 {
     gridZoom = juce::jlimit (kMinZoom, kMaxZoom, z);
 
-    gridCanvas.zoom = gridZoom;
-    ruler.zoom      = gridZoom;
+    gridCanvas.zoom  = gridZoom;
+    blockCanvas.zoom = gridZoom;
+    ruler.zoom       = gridZoom;
 
     zoomLabel.setText (juce::String (gridZoom, 1) + "x", juce::dontSendNotification);
 
     resized();               // step width changed → recompute content size + scroll
     gridCanvas.repaint();
+    blockCanvas.repaint();
     ruler.repaint();
 }
 
@@ -1087,8 +1660,10 @@ inline void SeqControlPanel::resized()
     auto area = getLocalBounds();
 
     // Keep the grid and ruler's step width in step with the panel's zoom.
-    gridCanvas.zoom = gridZoom;
-    ruler.zoom      = gridZoom;
+    gridCanvas.zoom  = gridZoom;
+    blockCanvas.zoom = gridZoom;
+    ruler.zoom       = gridZoom;
+    ruler.blockView  = blockView;
 
     // ---- Row 1: transport + levels ----
     {
@@ -1109,6 +1684,8 @@ inline void SeqControlPanel::resized()
         bar.removeFromLeft (8);
         sigBox.setBounds (bar.removeFromLeft (66).reduced (1, 0));
         maxButton.setBounds (bar.removeFromRight (68).reduced (1));
+        bar.removeFromRight (4);
+        fromPadsButton.setBounds (bar.removeFromRight (84).reduced (1));
         bar.removeFromRight (4);
         clearButton.setBounds (bar.removeFromRight (60).reduced (1));
         bar.removeFromRight (4);
@@ -1136,6 +1713,8 @@ inline void SeqControlPanel::resized()
         modeButton.setBounds (bar.removeFromLeft (74).reduced (1));
         bar.removeFromLeft (4);
         lockButton.setBounds (bar.removeFromLeft (52).reduced (1));
+        bar.removeFromLeft (6);
+        viewButton.setBounds (bar.removeFromLeft (62).reduced (1));
         bar.removeFromLeft (10);
         zoomLabel    .setBounds (bar.removeFromRight (54).reduced (0, 5));
         bar.removeFromRight (2);
@@ -1162,7 +1741,8 @@ inline void SeqControlPanel::resized()
     // rows grow when the window does.  Reserve the horizontal scrollbar's height
     // when the pattern is wider than the viewport, so its arrival cannot push a
     // vertical scrollbar in as well.
-    const int contentW = juce::jmax (1, gridCanvas.visibleSteps()) * stepW();
+    const int contentW = blockView ? blockCanvas.songWidth()
+                                   : juce::jmax (1, gridCanvas.visibleSteps()) * stepW();
     const int sbH      = gridViewport.getScrollBarThickness();
     const int availH   = juce::jmax (1, area.getHeight())
                        - SequencerLayout::scrollbarReserve (contentW, area.getWidth(), sbH);
@@ -1173,11 +1753,14 @@ inline void SeqControlPanel::resized()
                        SequencerLayout::rowHeightFor (availH, SeqPattern::kTracks, kMinRowH));
 
     gridCanvas.rowH   = rowH;
+    blockCanvas.rowH  = rowH;
     headerCanvas.rowH = rowH;
 
-    gridCanvas.setSize (contentW, SeqPattern::kTracks * rowH);
+    gridCanvas.setSize  (juce::jmax (1, gridCanvas.visibleSteps()) * stepW(), SeqPattern::kTracks * rowH);
+    blockCanvas.setSize (blockCanvas.songWidth(), SeqPattern::kTracks * rowH);
     headerCanvas.repaint();
     gridCanvas.repaint();
+    blockCanvas.repaint();
 }
 
 inline void SeqControlPanel::paint (juce::Graphics& g)
@@ -1651,6 +2234,22 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
                        ? juce::String{}
                        : juce::File (pads[r].sampleFilePath).getFileName();
 
+        // Per-track blocks: show a compact count tag so a track with arrangement
+        // blocks is obvious at a glance.
+        juce::String clipTag;
+        const bool hasBlocks = ! tr.blocks.empty();
+        if (hasBlocks)
+        {
+            const int tpb = juce::jmax (1, pattern->ticksPerBar());
+            int totalBars = 0;
+            for (const auto& b : tr.blocks)
+            {
+                const int lengthTks = b.lengthTick > 0 ? b.lengthTick : pattern->totalTicks();
+                totalBars += lengthTks * b.loopCount / tpb;
+            }
+            clipTag = "  [x" + juce::String (tr.blocks.size()) + " " + juce::String (totalBars) + "b]";
+        }
+
         const int nameW = w - kNumW - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
 
         // A captured track owns its sound (independent).  `linked` is the special
@@ -1663,10 +2262,16 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
             g.fillRect (kNumW - 3, y + 2, 2, rowH - 4);
         }
 
+        if (hasBlocks)
+        {
+            g.setColour (juce::Colour (0xFFB87800));   // orange tick for arrangement blocks
+            g.fillRect (kNumW - 1, y + 2, 2, rowH - 4);
+        }
+
         g.setColour (editing ? juce::Colour (0xFF8FC4FF)
                              : (captured ? juce::Colour (0xFFCFCFCF) : juce::Colour (0xFF6E6E6E)));
         g.setFont (nameFont);
-        g.drawText (name.isEmpty() ? juce::String ("-") : name,
+        g.drawText ((name.isEmpty() ? juce::String ("-") : name) + clipTag,
                     juce::Rectangle<int> (kNumW, y, nameW - 2, rowH),
                     juce::Justification::centredLeft, true);
 
@@ -1886,13 +2491,37 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
     g.fillAll (juce::Colour (0xFF141414));
     if (pattern == nullptr) return;
 
+    const auto font = juce::Font (juce::FontOptions (9.0f, juce::Font::bold));
+
+    if (blockView)
+    {
+        // Bar labels for the arrangement timeline.
+        const int bw = barW();
+        const int tpb = juce::jmax (1, pattern->ticksPerBar());
+        const int bars = juce::jmax (1, pattern->songLengthTicks() / tpb);
+
+        for (int b = 0; b < bars; ++b)
+        {
+            const int x = b * bw - scrollX;
+            if (x + bw < 0 || x > getWidth()) continue;
+
+            g.setColour (juce::Colour (0xFF8A8A8A));
+            g.drawText (juce::String (b + 1),
+                        juce::Rectangle<int> (x + 2, 0, bw * 2, kRulerH),
+                        juce::Justification::centredLeft, false);
+        }
+
+        g.setColour (juce::Colour (0xFF333333));
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+        return;
+    }
+
     const int steps = pattern->totalSteps();
     const int shown = juce::jmax (steps, juce::jmin (pattern->displaySteps(),
                                                      steps + kMaxGhostSteps));
     const int spb   = juce::jmax (1, pattern->stepsPerBar());
     const int spBeat = juce::jmax (1, spb / 4);
     const int sw    = stepW();
-    const auto font = juce::Font (juce::FontOptions (9.0f, juce::Font::bold));
 
     // Overhang: stored notes that sit beyond the loop after a signature change.
     if (shown > steps)

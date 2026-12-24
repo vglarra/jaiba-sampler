@@ -1387,6 +1387,10 @@ juce::TextButton::ConnectedOnRight);
         {
             return getSeqPlayheadTicks ? getSeqPlayheadTicks() : -1.0;
         };
+        seqContent->getPlayheadSongTicks = [this]
+        {
+            return getSeqPlayheadSongTicks ? getSeqPlayheadSongTicks() : -1.0;
+        };
         seqContent->onSyncClickToggled = [this] (bool on)
         {
             if (onSyncClickToggled) onSyncClickToggled (on);
@@ -1418,6 +1422,10 @@ juce::TextButton::ConnectedOnRight);
         seqContent->onClearRequested = [this]
         {
             if (onSeqClearRequested) onSeqClearRequested();
+        };
+        seqContent->onFromPadsRequested = [this]
+        {
+            if (onSeqFromPadsRequested) onSeqFromPadsRequested();
         };
         seqContent->setVisible(false);
         addAndMakeVisible(*seqContent);
@@ -5892,6 +5900,7 @@ public:
     std::function<void()>   onSeqPlayRequested;
     std::function<void()>   onSeqStopRequested;
     std::function<double()> getSeqPlayheadTicks;   // ticks, for the playhead column
+    std::function<double()> getSeqPlayheadSongTicks;   // song ticks, for the block view
 
     // Session transport/mix options.
     std::function<void(bool)>  onSyncClickToggled;
@@ -5902,6 +5911,7 @@ public:
     std::function<void(int)>     onSeqAuditionEnd;
     std::function<void()>        onSeqEraseRequested;
     std::function<void()>        onSeqClearRequested;
+    std::function<void()>        onSeqFromPadsRequested;
 
     void setSeqTransport (bool playing)
     {

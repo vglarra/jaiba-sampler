@@ -287,6 +287,79 @@ int main()
     }
 
     //==========================================================================
+    // Per-track clip: a section loops N times, and can enter late
+    //==========================================================================
+    {
+        auto makeClipPattern = [] (int lengthTick, int loopCount, int entryTick)
+        {
+            auto p = std::make_shared<SeqPattern>();
+            p->snap  = SeqSnap::Sixteenth;
+            p->bars  = 1;                       // 3840 ticks = 24000 samples
+            p->ppq   = 960;
+            p->tracks[0].hits.push_back ({ 0, 1.0f });
+
+            SeqTrackClip b;
+            b.startTick  = 0;
+            b.lengthTick = lengthTick;
+            b.loopCount  = loopCount;
+            b.posTick    = entryTick;
+            p->tracks[0].blocks.push_back (b);
+            return p;
+        };
+
+        auto collectOnsets = [&] (int maxOnsets) -> std::vector<long long>
+        {
+            std::vector<long long> onsets;
+            long long sample = 0;
+            bool wasSilent = true;
+            juce::AudioBuffer<float> m (2, block);
+
+            for (int b = 0; b < 1000 && (int) onsets.size() < maxOnsets; ++b)
+            {
+                m.clear();
+                seq.processBlock (block, m, 120.0, 1.0);
+                for (int i = 0; i < block; ++i)
+                {
+                    const bool audible = std::abs (m.getSample (0, i)) > 0.001f;
+                    if (audible && wasSilent)
+                    {
+                        onsets.push_back (sample + i);
+                        if ((int) onsets.size() >= maxOnsets) break;
+                    }
+                    wasSilent = ! audible;
+                }
+                sample += block;
+            }
+            return onsets;
+        };
+
+        seq.stop();
+        seq.setTrackSound (0, makeSound (shortBuf, sr, /*oneShot=*/false));
+
+        // One-beat section (960 ticks = 24000 samples) looped 3x: the hit fires at
+        // 0, 24000, 48000 samples (then the song wraps and it repeats).
+        seq.setPattern (makeClipPattern (960, 3, 0));
+        seq.start();
+
+        auto onsets = collectOnsets (3);
+        check (onsets.size() == 3, "a 3-loop clip fires its hit three times");
+
+        bool onTime = (onsets.size() == 3);
+        for (size_t k = 0; onTime && k < onsets.size(); ++k)
+            onTime = std::llabs (onsets[k] - (long long) k * 24000) <= 2;
+        check (onTime, "each clip loop lands on its own section boundary");
+
+        // The same clip entering one beat later starts at 24000, 48000, 72000.
+        seq.stop();
+        seq.setPattern (makeClipPattern (960, 3, 960));
+        seq.start();
+
+        onsets = collectOnsets (3);
+        check (onsets.size() == 3 && std::llabs (onsets[0] - 24000) <= 2,
+               "an entry offset delays the clip's first hit");
+    }
+
+    //==========================================================================
     // Step gate: a step is a DURATION, not just a trigger
     //==========================================================================
     {

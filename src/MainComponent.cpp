@@ -718,6 +718,7 @@ MainComponent::MainComponent()
     sampleCard.onSeqPlayRequested  = [this] { startSequencer(); };
     sampleCard.onSeqStopRequested  = [this] { stopSequencer(); };
     sampleCard.getSeqPlayheadTicks = [this] { return seqEngine.playheadTicks(); };
+    sampleCard.getSeqPlayheadSongTicks = [this] { return seqEngine.playheadSongTicks(); };
 
     sampleCard.onSyncClickToggled = [this] (bool on) { setSeqSyncEnabled (on); };
     sampleCard.onSeqVolumeChanged = [this] (float v) { setSeqMasterVolume (v); };
@@ -732,6 +733,7 @@ MainComponent::MainComponent()
     };
     sampleCard.onSeqEraseRequested = [this] { eraseSequencerHitsAction(); };
     sampleCard.onSeqClearRequested = [this] { clearSequencerAction(); };
+    sampleCard.onSeqFromPadsRequested = [this] { resetTracksFromPadsAction(); };
 
     publishSeqPattern();
     refreshSeqTempoUI();
@@ -1205,6 +1207,12 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::paintOverChildren(juce::Graphics& g)
 {
+    // While the Seq view is maximised the card covers the whole window, so the
+    // top-bar kit/session name bezel would linger as a stray outline over the
+    // sequencer.  Skip it in that state.
+    if (seqMaximized)
+        return;
+
     // Draw decorative kit-name panel border after children have painted.
     // The label itself draws its own solid background; we add glow + top-edge highlight.
     const auto b = kitNameLabel.getBounds().toFloat();
@@ -6717,6 +6725,52 @@ void MainComponent::clearSequencer()
     metronomeStandaloneChanged (metronomeStandalone.load (std::memory_order_relaxed), 120.0);
 
     sampleCard.showTrimToast ("Sequencer cleared - 1 bar, 4/4, 120 BPM", false);
+}
+
+// "Start from the pads": wipe every track's blocks, steps and sound, then
+// re-capture each track from its pad (if that pad has a sample).  Keeps tempo,
+// bars and signature -- it resets the arrangement, not the musical setup.
+void MainComponent::resetTracksFromPadsAction()
+{
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::AlertWindow::QuestionIcon)
+            .withTitle ("Start from pads")
+            .withMessage ("Clear all 16 tracks (blocks, steps and sounds) and "
+                          "re-capture each track's sound from its pad?\n\n"
+                          "Pads with no sample loaded stay empty.  Tempo, bars and "
+                          "the time signature are kept.")
+            .withButton ("From pads")
+            .withButton ("Cancel"),
+        [this] (int r)
+        {
+            if (r == 1) resetTracksFromPads();
+        });
+}
+
+void MainComponent::resetTracksFromPads()
+{
+    stopSequencer();
+
+    for (int t = 0; t < SeqPattern::kTracks; ++t)
+    {
+        auto& tr = seqPattern.tracks[(size_t) t];
+        tr.blocks.clear();
+        tr.hits.clear();
+        tr.sound = SeqSound{};
+        tr.sound.sourcePad = t;
+        seqEngine.clearTrackSound (t);
+    }
+
+    // Re-capture from any pad that has a decoded sample.
+    for (int t = 0; t < SeqPattern::kTracks; ++t)
+        captureTrackFromPad (t);
+
+    sampleCard.refreshSequencer();
+    publishSeqPattern();
+    markKitDirty();
+
+    sampleCard.showTrimToast ("Tracks reset - sounds re-captured from loaded pads", false);
 }
 
 void MainComponent::setClickTimeSig (int num, int den)

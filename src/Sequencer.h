@@ -307,13 +307,43 @@ struct SeqSound
 };
 
 //==============================================================================
+// A placed block (arrangement layer).  Each block plays a chosen SECTION of the
+// pattern, looped N times, at a position on the song timeline.  A track holds a
+// LIST of blocks, so one track can chain different sections.  Ticks are absolute
+// within the pattern for start/length, and song-relative for posTick.
+struct SeqTrackClip
+{
+    int  startTick  = 0;    // section start within the pattern (0 = pattern start)
+    int  lengthTick = 0;    // section length in ticks (0 = full pattern length)
+    int  loopCount  = 1;    // how many times the section repeats (>= 1)
+    int  posTick    = 0;    // block position on the song timeline
+
+    void saveToXml (juce::XmlElement& el) const
+    {
+        el.setAttribute ("startTick", startTick);
+        el.setAttribute ("lengthTick", lengthTick);
+        el.setAttribute ("loopCount", loopCount);
+        el.setAttribute ("posTick",   posTick);
+    }
+
+    void loadFromXml (const juce::XmlElement& el)
+    {
+        startTick  = el.getIntAttribute ("startTick", 0);
+        lengthTick = el.getIntAttribute ("lengthTick", 0);
+        loopCount  = juce::jmax (1, el.getIntAttribute ("loopCount", 1));
+        posTick    = el.getIntAttribute ("posTick", 0);
+    }
+};
+
+//==============================================================================
 struct SeqTrack
 {
     float volume = 1.0f;   // mixer fader — always live, layered over the captured sound
     float pan    = 0.0f;   // stereo balance: -1 (left) .. +1 (right), 0 = centre
     bool  mute   = false;
     bool  solo   = false;
-    SeqSound    sound;
+    SeqSound     sound;
+    std::vector<SeqTrackClip> blocks;
     std::vector<SeqHit> hits;
 
     void saveToXml (juce::XmlElement& el, int index) const
@@ -328,6 +358,12 @@ struct SeqTrack
         {
             auto* se = el.createNewChildElement ("Sound");
             sound.saveToXml (*se);
+        }
+
+        for (const auto& b : blocks)
+        {
+            auto* be = el.createNewChildElement ("Block");
+            b.saveToXml (*be);
         }
 
         for (const auto& h : hits)
@@ -346,12 +382,30 @@ struct SeqTrack
         mute   = el.getIntAttribute ("mute", 0) != 0;
         solo   = el.getIntAttribute ("solo", 0) != 0;
         hits.clear();
+        blocks.clear();
         sound = SeqSound{};
 
         for (auto* child : el.getChildIterator())
         {
             if (child->getTagName() == "Sound")
                 sound.loadFromXml (*child);
+            else if (child->getTagName() == "Block")
+            {
+                SeqTrackClip b;
+                b.loadFromXml (*child);
+                blocks.push_back (b);
+            }
+            else if (child->getTagName() == "Clip")
+            {
+                // Legacy single-clip (Stage 1/2): migrate to one block.
+                SeqTrackClip b;
+                b.startTick  = child->getIntAttribute ("startTick", 0);
+                b.lengthTick = child->getIntAttribute ("lengthTick", 0);
+                b.loopCount  = juce::jmax (1, child->getIntAttribute ("loopCount", 1));
+                b.posTick    = child->getIntAttribute ("entryTick", 0);
+                if (child->getIntAttribute ("enabled", 0) != 0)
+                    blocks.push_back (b);
+            }
             else if (child->getTagName() == "Hit")
             {
                 SeqHit h;
@@ -469,6 +523,25 @@ struct SeqPattern
     }
     int totalSteps()   const { return juce::jmax (1, bars) * stepsPerBar(); }
     int totalTicks()   const { return totalSteps() * ticksPerStep(); }
+    int ticksPerBar()  const { return totalTicks() / juce::jmax (1, bars); }
+
+    /** The arrangement length: the pattern's own loop, stretched to fit every
+        block (section length x loop count, plus its timeline position). */
+    int songLengthTicks() const
+    {
+        int len = totalTicks();
+
+        for (const auto& t : tracks)
+        {
+            for (const auto& b : t.blocks)
+            {
+                const int seg = b.lengthTick > 0 ? b.lengthTick : totalTicks();
+                len = juce::jmax (len, b.posTick + seg * juce::jmax (1, b.loopCount));
+            }
+        }
+
+        return len;
+    }
 
     /** Quantises a tick to the current snap.  Free mode returns it unchanged. */
     int snapTick (int tick) const
@@ -536,7 +609,7 @@ struct SeqPattern
             const auto& t = tracks[i];
 
             // Skip untouched tracks so the kit file stays small.
-            if (! t.sound.hasSound && t.hits.empty()
+            if (! t.sound.hasSound && t.hits.empty() && t.blocks.empty()
                 && t.volume == 1.0f && t.pan == 0.0f && ! t.mute && ! t.solo)
                 continue;
 

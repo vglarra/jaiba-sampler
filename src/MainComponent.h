@@ -298,6 +298,8 @@ private:
     void eraseSequencerHits ();
     void clearSequencerAction ();                // confirm, then wipe the pattern
     void clearSequencer ();
+    void resetTracksFromPadsAction ();           // confirm, then clear tracks + recapture from pads
+    void resetTracksFromPads ();
     void applyClickSettings ();                  // push the active pattern's signature out
 
     // ---- Live capture (Record mode, Phase 3c) --------------------------------

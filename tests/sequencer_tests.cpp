@@ -688,6 +688,80 @@ int main()
                "returning to 4/4 restores the original loop and its hits");
     }
 
+    //==========================================================================
+    // Per-track clip: song length + clip round-trip
+    //==========================================================================
+    // Per-track blocks: song length + block round-trip
+    //==========================================================================
+    {
+        SeqPattern p;
+        p.ppq  = 960;
+        p.bars = 1;                       // 3840 ticks
+
+        check (p.songLengthTicks() == p.totalTicks(),
+               "with no blocks the song length equals the pattern length");
+
+        // A 1/2-bar section looped 3 times stretches the song to 1.5 bars.
+        SeqTrackClip b;
+        b.startTick  = 0;
+        b.lengthTick = 1920;
+        b.loopCount  = 3;
+        b.posTick    = 0;
+        p.tracks[0].blocks.push_back (b);
+        check (p.songLengthTicks() == 5760, "block loops stretch the song length");
+
+        // A second block further out pushes the song even longer.
+        SeqTrackClip b2;
+        b2.startTick  = 0;
+        b2.lengthTick = 1920;
+        b2.loopCount  = 2;
+        b2.posTick    = 5760;
+        p.tracks[0].blocks.push_back (b2);
+        check (p.songLengthTicks() == 9600, "multiple blocks extend the song length");
+
+        juce::XmlElement xml ("Sequencer");
+        p.saveToXml (xml);
+        SeqPattern q;
+        q.loadFromXml (xml);
+
+        check (q.tracks[0].blocks.size() == 2, "blocks round-trip");
+        check (q.tracks[0].blocks[0].startTick  == 0
+               && q.tracks[0].blocks[0].lengthTick == 1920
+               && q.tracks[0].blocks[0].loopCount  == 3
+               && q.tracks[0].blocks[0].posTick    == 0,
+               "first block fields round-trip");
+        check (q.tracks[0].blocks[1].posTick == 5760, "second block position round-trips");
+        check (q.songLengthTicks() == 9600, "song length round-trips");
+
+        // A track without blocks stays empty after load.
+        SeqPattern plain;
+        juce::XmlElement plainXml ("Sequencer");
+        plain.saveToXml (plainXml);
+        SeqPattern plainBack;
+        plainBack.loadFromXml (plainXml);
+        check (plainBack.tracks[0].blocks.empty(),
+               "a track without blocks stays empty after load");
+
+        // Legacy <Clip> (Stage 1/2) migrates to a single block.
+        juce::XmlElement legacy ("Sequencer");
+        legacy.setAttribute ("bars", 1);
+        legacy.setAttribute ("ppq", 960);
+        auto* te = legacy.createNewChildElement ("Track");
+        te->setAttribute ("index", 0);
+        auto* ce = te->createNewChildElement ("Clip");
+        ce->setAttribute ("enabled", 1);
+        ce->setAttribute ("startTick", 0);
+        ce->setAttribute ("lengthTick", 1920);
+        ce->setAttribute ("loopCount", 3);
+        ce->setAttribute ("entryTick", 1920);
+        SeqPattern legacyBack;
+        legacyBack.loadFromXml (legacy);
+        check (legacyBack.tracks[0].blocks.size() == 1
+               && legacyBack.tracks[0].blocks[0].loopCount == 3
+               && legacyBack.tracks[0].blocks[0].posTick   == 1920,
+               "a legacy clip migrates to one block");
+    }
+
     std::printf ("\n%s (%d failure%s)\n", failures ? "FAILED" : "ALL PASSED",
                  failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

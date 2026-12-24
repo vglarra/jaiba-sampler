@@ -112,6 +112,7 @@ public:
     {
         playheadPos = ticks;
         playheadUI.store (juce::jmax (0.0, ticks), std::memory_order_relaxed);
+        playheadSongUI.store (juce::jmax (0.0, ticks), std::memory_order_relaxed);
 
         for (auto& m : trackMidi) m.clear();
         for (auto& a : activeNote) a = -1;
@@ -121,6 +122,7 @@ public:
     }
     bool isPlaying() const { return playing.load (std::memory_order_relaxed); }
     double playheadTicks() const { return playheadUI.load (std::memory_order_relaxed); }
+    double playheadSongTicks() const { return playheadSongUI.load (std::memory_order_relaxed); }
 
     /** Render the pool into `mix` (adds), scaled by `masterGain`. */
     void processBlock (int numSamples, juce::AudioBuffer<float>& mix,
@@ -161,7 +163,8 @@ private:
     std::shared_ptr<const SeqPattern> pattern;
 
     std::atomic<bool>   playing    { false };
-    std::atomic<double> playheadUI { 0.0 };   // ticks, for the playhead column
+    std::atomic<double> playheadUI { 0.0 };   // ticks within the pattern (step view)
+    std::atomic<double> playheadSongUI { 0.0 };   // ticks within the song (block view)
     std::atomic<int>    ppqAtomic  { 960 };   // mirrors the published pattern's PPQ
     std::atomic<int>    totalTicksAtomic { 3840 };
     std::atomic<float>  masterVolume { 1.0f };
@@ -493,6 +496,7 @@ inline void SequencerEngine::start()
 
     playheadPos = 0.0;
     playheadUI.store (0.0, std::memory_order_relaxed);
+    playheadSongUI.store (0.0, std::memory_order_relaxed);
 
     for (int t = 0; t < SeqPattern::kTracks; ++t)
     {
@@ -508,6 +512,7 @@ inline void SequencerEngine::stop()
     playing.store (false, std::memory_order_relaxed);
     playheadPos = 0.0;
     playheadUI.store (0.0, std::memory_order_relaxed);
+    playheadSongUI.store (0.0, std::memory_order_relaxed);
 
     // Same pattern the app uses elsewhere for stopping pad voices from the
     // message thread.
@@ -615,9 +620,10 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
 
     const double ppq      = (snap != nullptr && snap->ppq > 0) ? (double) snap->ppq : 960.0;
     const double totalTks = snap != nullptr ? (double) snap->totalTicks() : 3840.0;
+    const double songTks  = snap != nullptr ? (double) snap->songLengthTicks() : 3840.0;
     const double safeBpm  = juce::jlimit (20.0, 300.0, bpm);
 
-    if (totalTks <= 0.0)
+    if (totalTks <= 0.0 || songTks <= 0.0)
         return;
 
     const double ticksPerSample = (safeBpm / 60.0) * ppq / sampleRate;
@@ -663,7 +669,9 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
         if (snap->tracks[(size_t) t].solo)
             anySolo = true;
 
-    // Collect this block's hits, wrapping at the pattern end if it crosses.
+    // Collect this block's hits.  Each track maps the song position through its
+    // blocks (section + loop + position); a track with no blocks follows the
+    // pattern loop for the whole song.
     auto emitRange = [&] (double from, double to, double virtualBase)
     {
         for (int t = 0; t < SeqPattern::kTracks; ++t)
@@ -671,43 +679,76 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
             const auto& tr = snap->tracks[(size_t) t];
             if (tr.mute || (anySolo && ! tr.solo) || tr.hits.empty()) continue;
 
-            for (const auto& h : tr.hits)
+            // Trigger the hits of one section over the loops that overlap [from, to).
+            auto emitSection = [&] (double segStart, double seg, double entry, int loops)
             {
-                const double tick = (double) h.tick;
-                if (tick < from || tick >= to) continue;
+                for (const auto& h : tr.hits)
+                {
+                    const double c = (double) h.tick;
+                    if (c < segStart || c >= segStart + seg) continue;   // outside the section
 
-                const double vTick  = tick + virtualBase;
-                int offset = (int) std::floor ((vTick - blockStart) / ticksPerSample);
-                offset = juce::jlimit (0, juce::jmax (0, numSamples - 1), offset);
+                    const double rel = c - segStart;
 
-                const int gate = (h.gate > 0)
-                    ? juce::jmax (1, (int) std::llround ((double) h.gate
-                                                         / juce::jmax (1.0e-9, ticksPerSample)))
-                    : defaultGateSamples;
+                    // Which loop instances map into this block's song range?
+                    int L0 = (int) std::ceil  ((from - entry - rel) / seg - 1e-9);
+                    int L1 = (int) std::floor ((to   - entry - rel) / seg + 1e-9);
+                    L0 = juce::jmax (0, L0);
+                    L1 = juce::jmin (loops - 1, L1);
+                    if (L0 > L1) continue;
 
-                triggerTrack (t, offset, h.velocity, gate, numSamples);
+                    for (int L = L0; L <= L1; ++L)
+                    {
+                        const double songTick = entry + (double) L * seg + rel + virtualBase;
+                        int offset = (int) std::floor ((songTick - blockStart) / ticksPerSample);
+                        offset = juce::jlimit (0, juce::jmax (0, numSamples - 1), offset);
+
+                        const int gate = (h.gate > 0)
+                            ? juce::jmax (1, (int) std::llround ((double) h.gate
+                                                                 / juce::jmax (1.0e-9, ticksPerSample)))
+                            : defaultGateSamples;
+
+                        triggerTrack (t, offset, h.velocity, gate, numSamples);
+                    }
+                }
+            };
+
+            if (tr.blocks.empty())
+            {
+                // No blocks: the track loops the whole pattern for the whole song.
+                emitSection (0.0, totalTks, 0.0, (int) std::ceil (songTks / totalTks));
+            }
+            else
+            {
+                for (const auto& b : tr.blocks)
+                {
+                    const double seg = (b.lengthTick > 0) ? (double) b.lengthTick : totalTks;
+                    emitSection ((double) b.startTick, seg, (double) b.posTick,
+                                 juce::jmax (1, b.loopCount));
+                }
             }
         }
     };
 
-    if (blockEnd <= totalTks)
+    if (blockEnd <= songTks)
     {
         emitRange (blockStart, blockEnd, 0.0);
     }
     else
     {
-        emitRange (blockStart, totalTks, 0.0);
-        if (blockEnd - totalTks > 0.0)
-            emitRange (0.0, blockEnd - totalTks, totalTks);
+        emitRange (blockStart, songTks, 0.0);
+        if (blockEnd - songTks > 0.0)
+            emitRange (0.0, blockEnd - songTks, songTks);
     }
 
-    // Advance and wrap.  Only while playing: an audition must not move the
-    // playhead, or previewing a step would shift the pattern underneath you.
+    // Advance and wrap at the SONG length.  The playhead UI still reports the
+    // position within the pattern loop, so the grid column sweeps the clip even
+    // while the track arrangement is longer.
     playheadPos = blockEnd;
-    while (playheadPos >= totalTks)
-        playheadPos -= totalTks;
+    while (playheadPos >= songTks)
+        playheadPos -= songTks;
 
-    playheadUI.store (juce::jmax (0.0, playheadPos), std::memory_order_relaxed);
+    playheadUI.store (juce::jmax (0.0, std::fmod (playheadPos, totalTks)), std::memory_order_relaxed);
+    playheadSongUI.store (juce::jmax (0.0, playheadPos), std::memory_order_relaxed);
     }   // end of pattern playback
 
     // ---- Auditions: a previewed step sounds whether or not the transport runs ----
