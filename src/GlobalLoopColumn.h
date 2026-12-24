@@ -257,30 +257,33 @@ public:
     static constexpr int kNumSlots = 16;
 
     enum class SlotState { Empty, Filled, Active, Playing };
+    enum class LauncherMode { Edit, Perform, Song };
 
     std::function<void(int)> onSlotSelected;    // edit mode: tap to edit
     std::function<void(int)> onSlotTriggered;   // perform mode: tap to play
+    std::function<void(int)> onSongSlotTapped;  // song mode: tap to add/remove from the song
     std::function<void()>    onStopRequested;
-    std::function<void(bool)> onPerformModeChanged;     // true = perform
+    std::function<void(LauncherMode)> onModeChanged;
     std::function<void(bool)> onNextBarTriggerChanged;  // true = next bar
     std::function<void(bool)> onLayeredChanged;         // true = layer, false = single
 
     SlotLauncher()
     {
-        for (int i = 0; i < kNumSlots; ++i) { states[i] = SlotState::Empty; names[i] = {}; }
+        for (int i = 0; i < kNumSlots; ++i) { states[i] = SlotState::Empty; names[i] = {}; songOrder[i] = 0; }
 
-        performToggle.setClickingTogglesState (true);
         performToggle.setButtonText ("Edit");
-        performToggle.setTooltip ("Edit = tap selects a slot; Perform = tap triggers it");
+        performToggle.setTooltip ("Edit = tap selects; Perform = tap triggers; Song = build a song");
         performToggle.onClick = [this]
         {
-            performMode = performToggle.getToggleState();
-            performToggle.setButtonText (performMode ? "Perform" : "Edit");
-            if (onPerformModeChanged) onPerformModeChanged (performMode);
+            // Cycle Edit -> Perform -> Song -> Edit.
+            if      (mode == LauncherMode::Edit)    setMode (LauncherMode::Perform);
+            else if (mode == LauncherMode::Perform) setMode (LauncherMode::Song);
+            else                                    setMode (LauncherMode::Edit);
+            if (onModeChanged) onModeChanged (mode);
         };
 
         stopButton.setButtonText ("Stop");
-        stopButton.setTooltip ("Stop the groove");
+        stopButton.setTooltip ("Stop (in Song mode: play/stop the song)");
         stopButton.onClick = [this] { if (onStopRequested) onStopRequested(); };
 
         timingToggle.setClickingTogglesState (true);
@@ -309,11 +312,39 @@ public:
         addAndMakeVisible (layeredToggle);
     }
 
-    void setPerformMode (bool perform)
+    void setMode (LauncherMode m)
     {
-        performMode = perform;
-        performToggle.setToggleState (perform, juce::dontSendNotification);
-        performToggle.setButtonText (perform ? "Perform" : "Edit");
+        mode = m;
+        performToggle.setButtonText (mode == LauncherMode::Edit    ? "Edit"
+                                   : mode == LauncherMode::Perform ? "Perform"
+                                                                   : "Song");
+        updateStopButtonText();
+        repaint();
+    }
+
+    LauncherMode getMode() const { return mode; }
+
+    // In Song mode the Stop button doubles as Play/Stop; keep its label honest.
+    void setSongPlaying (bool playing)
+    {
+        songPlaying = playing;
+        updateStopButtonText();
+    }
+
+    void updateStopButtonText()
+    {
+        if (mode == LauncherMode::Song)
+            stopButton.setButtonText (songPlaying ? "Stop" : "Play");
+        else
+            stopButton.setButtonText ("Stop");
+    }
+
+    void setSongOrder (const std::vector<int>& slots)
+    {
+        for (auto& o : songOrder) o = 0;
+        for (int i = 0; i < (int) slots.size(); ++i)
+            if (slots[(size_t) i] >= 0 && slots[(size_t) i] < kNumSlots)
+                songOrder[(size_t) slots[(size_t) i]] = i + 1;
         repaint();
     }
 
@@ -398,6 +429,16 @@ public:
             g.drawText (juce::String (i + 1),
                         r.reduced (3, 2).removeFromTop (12),
                         juce::Justification::centredLeft);
+
+            // Song mode: show the slot's position in the song order.
+            if (mode == LauncherMode::Song && songOrder[i] > 0)
+            {
+                g.setColour (juce::Colour (0xFFFFD24A));
+                g.setFont (juce::Font (10.0f, juce::Font::bold));
+                g.drawText (juce::String (songOrder[i]),
+                            r.reduced (3, 2).removeFromBottom (14),
+                            juce::Justification::centredRight);
+            }
         }
     }
 
@@ -407,8 +448,9 @@ public:
         {
             if (! slotBounds[i].contains (e.getPosition())) continue;
 
-            if (performMode) { if (onSlotTriggered) onSlotTriggered (i); }
-            else             { if (onSlotSelected)  onSlotSelected (i); }
+            if      (mode == LauncherMode::Perform) { if (onSlotTriggered)  onSlotTriggered (i); }
+            else if (mode == LauncherMode::Song)    { if (onSongSlotTapped) onSongSlotTapped (i); }
+            else                                    { if (onSlotSelected)   onSlotSelected (i); }
             return;
         }
     }
@@ -421,11 +463,13 @@ public:
     }
 
 private:
-    bool                    performMode    = false;
+    LauncherMode            mode           = LauncherMode::Edit;
     bool                    nextBarTrigger = false;
     bool                    layeredMode    = false;
+    bool                    songPlaying    = false;
     SlotState               states[kNumSlots];
     juce::String            names[kNumSlots];
+    int                     songOrder[kNumSlots];   // 1-based position in the song, 0 = not in it
     juce::Rectangle<int>    slotBounds[kNumSlots];
     juce::TextButton        performToggle { "Edit" };
     juce::TextButton        stopButton    { "Stop" };

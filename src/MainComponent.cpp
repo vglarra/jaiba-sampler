@@ -92,12 +92,34 @@ MainComponent::MainComponent()
         triggerSlot (slotIdx);
     };
 
-    slotLauncher.onStopRequested = [this]
+    slotLauncher.onSongSlotTapped = [this] (int slotIdx)
     {
-        stopSequencer();
+        toggleSlotInSong (slotIdx);
     };
 
-    slotLauncher.onPerformModeChanged = [this] (bool) { /* mode lives in the launcher */ };
+    slotLauncher.onStopRequested = [this]
+    {
+        if (slotLauncher.getMode() == SlotLauncher::LauncherMode::Song)
+        {
+            // In Song mode the Stop button doubles as Play/Stop.
+            if (seqEngine.isPlaying()) stopSequencer();
+            else                       playSong();
+        }
+        else
+        {
+            stopSequencer();
+        }
+    };
+
+    slotLauncher.onModeChanged = [this] (SlotLauncher::LauncherMode m)
+    {
+        if (m == SlotLauncher::LauncherMode::Song)
+        {
+            // Stop any perform playback and refresh the song order marks.
+            stopSequencer();
+            syncSongOrderToLauncher();
+        }
+    };
 
     slotLauncher.onNextBarTriggerChanged = [this] (bool nextBar)
     {
@@ -6280,6 +6302,15 @@ void MainComponent::rebuildLayeredPattern ()
     }
 }
 
+void MainComponent::syncSongOrderToLauncher ()
+{
+    std::vector<int> order;
+    order.reserve (gjmManager.song.size());
+    for (const auto& e : gjmManager.song)
+        order.push_back (e.slot);
+    slotLauncher.setSongOrder (order);
+}
+
 void MainComponent::refreshSlotLauncher ()
 {
     auto hasContent = [] (const SeqPattern& p) -> bool
@@ -6299,6 +6330,102 @@ void MainComponent::refreshSlotLauncher ()
                                      : (active ? SlotLauncher::SlotState::Active
                                                : (filled ? SlotLauncher::SlotState::Filled
                                                          : SlotLauncher::SlotState::Empty)));
+    }
+
+    syncSongOrderToLauncher();
+}
+
+void MainComponent::toggleSlotInSong (int slotIdx)
+{
+    if (slotIdx < 0 || slotIdx >= GjmManager::kNumSlots) return;
+
+    for (int i = 0; i < (int) gjmManager.song.size(); ++i)
+    {
+        if (gjmManager.song[(size_t) i].slot == slotIdx)
+        {
+            gjmManager.song.erase (gjmManager.song.begin() + i);
+            markSessionDirty();
+            refreshSlotLauncher();
+            return;
+        }
+    }
+
+    gjmManager.song.push_back ({ slotIdx, 1 });   // v1: one loop per entry
+    markSessionDirty();
+    refreshSlotLauncher();
+}
+
+void MainComponent::playSong ()
+{
+    if (gjmManager.song.empty()) return;
+
+    songModeActive = true;
+    songIndex      = 0;
+    lastSwapCount  = seqEngine.swapCountValue();
+
+    adoptSongSlot (0);                                  // Seq tab + sounds for entry 0
+    seqEngine.setPattern (std::make_shared<SeqPattern> (seqPattern));
+    queueNextSongEntry (1, gjmManager.song[(size_t) 0].loops);   // swap to entry 1 at the loop boundary
+    seqEngine.start();
+    sampleCard.setSeqTransport (true);
+    songTimer.startTimerHz (250);
+    slotLauncher.setSongPlaying (true);
+    refreshSlotLauncher();
+}
+
+void MainComponent::adoptSongSlot (int entryIdx)
+{
+    if (entryIdx < 0 || entryIdx >= (int) gjmManager.song.size()) return;
+    const int slot = gjmManager.song[(size_t) entryIdx].slot;
+
+    if (slot != gjmManager.activeSlot)
+    {
+        gjmManager.sequenceSlots[(size_t) gjmManager.activeSlot] = seqPattern;
+        gjmManager.activeSlot = slot;
+        seqPattern = gjmManager.sequenceSlots[(size_t) slot];
+        seqPattern.mode = seqPattern.safeRestoreMode();
+    }
+
+    sampleCard.refreshSequencer();
+    applyActiveTempo();          // the entry's slot owns its tempo
+    reconcileTrackSounds();      // re-install the entry's sounds into the pool
+
+    for (int t = 0; t < SeqPattern::kTracks; ++t)
+    {
+        seqEngine.setTrackVolume (t, seqPattern.tracks[(size_t) t].volume);
+        seqEngine.setTrackPan    (t, seqPattern.tracks[(size_t) t].pan);
+    }
+}
+
+void MainComponent::queueNextSongEntry (int nextIdx, int currentLoops)
+{
+    if (gjmManager.song.empty()) return;
+    if (nextIdx >= (int) gjmManager.song.size()) nextIdx = 0;   // the song loops
+
+    const int slot = gjmManager.song[(size_t) nextIdx].slot;
+    seqEngine.queueLoopPattern (std::make_shared<SeqPattern> (gjmManager.sequenceSlots[(size_t) slot]),
+                                juce::jmax (1, currentLoops));
+}
+
+void MainComponent::songTimerCallback ()
+{
+    if (! songModeActive || gjmManager.song.empty() || ! seqEngine.isPlaying())
+    {
+        songTimer.stopTimer();
+        return;
+    }
+
+    const int swaps = seqEngine.swapCountValue();
+    if (swaps > lastSwapCount)
+    {
+        lastSwapCount = swaps;
+        songIndex++;
+        if (songIndex >= (int) gjmManager.song.size())
+            songIndex = 0;                       // the song loops as a whole
+
+        adoptSongSlot (songIndex);               // switch sounds (pattern already swapped in the engine)
+        queueNextSongEntry (songIndex + 1, gjmManager.song[(size_t) songIndex].loops);
+        refreshSlotLauncher();
     }
 }
 
@@ -6333,6 +6460,9 @@ void MainComponent::stopSequencer()
     seqStartPending.store (false, std::memory_order_release);
     seqEngine.stop();
     sampleCard.setSeqTransport (false);
+    songTimer.stopTimer();
+    songModeActive = false;
+    slotLauncher.setSongPlaying (false);
     for (auto& s : slotPlaying) s = false;
     refreshSlotLauncher();
 }

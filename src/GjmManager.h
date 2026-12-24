@@ -17,6 +17,14 @@ struct TempoSource
 };
 
 //==============================================================================
+// SongEntry — one slot in an ordered song (slot + loop count).
+struct SongEntry
+{
+    int slot  = -1;
+    int loops = 1;
+};
+
+//==============================================================================
 // GjmBank — one slot in a 16-bank Global Jaiba Map
 //==============================================================================
 struct GjmBank
@@ -99,6 +107,9 @@ public:
     std::array<int,        kNumSlots> slotSourceBank;   // bank a slot was created from (-1 = none)
     int activeSlot = 0;
 
+    // Song mode: an ordered chain of slots, each looped a number of times.
+    std::vector<SongEntry> song;
+
     // Session tempos ("songs").  Always holds at least one entry: index 0 is the
     // default every bank starts on, which is what makes a session behave as one
     // global tempo until songs are created deliberately.
@@ -124,6 +135,7 @@ public:
         for (auto& s : sequenceSlots) s = SeqPattern{};
         for (auto& b : slotSourceBank) b = -1;
         activeSlot = 0;
+        song.clear();
         tempoSources.clear();
         tempoSources.push_back (TempoSource{ "Song 1", 120.0 });
         for (int i = 0; i < kNumGlobalPads; ++i)
@@ -227,6 +239,7 @@ public:
         for (auto& s : sequenceSlots) s = SeqPattern{};
         for (auto& b : slotSourceBank) b = -1;
         activeSlot = 0;
+        song.clear();
 
         // Default tempo source; replaced below if the session defines <Tempos>.
         tempoSources.clear();
@@ -292,6 +305,17 @@ public:
                     slotSourceBank[idx] = s->getIntAttribute ("bank", -1);
                     for (auto* seqEl : s->getChildIterator())
                         if (seqEl->getTagName() == "Sequencer") { sequenceSlots[idx].loadFromXml (*seqEl); break; }
+                }
+            }
+            else if (bankEl->getTagName() == "Song")
+            {
+                song.clear();
+                for (auto* e : bankEl->getChildIterator())
+                {
+                    if (e->getTagName() != "Entry") continue;
+                    const int slot = e->getIntAttribute ("slot", -1);
+                    if (slot < 0 || slot >= kNumSlots) continue;
+                    song.push_back ({ slot, juce::jmax (1, e->getIntAttribute ("loops", 1)) });
                 }
             }
         }
@@ -381,6 +405,17 @@ public:
                 slotEl->setAttribute ("bank", slotSourceBank[i]);
                 auto* seqEl = slotEl->createNewChildElement ("Sequencer");
                 sequenceSlots[i].saveToXml (*seqEl);
+            }
+        }
+
+        // Song mode: ordered slot chain.
+        {
+            auto* songEl = root->createNewChildElement ("Song");
+            for (const auto& e : song)
+            {
+                auto* entryEl = songEl->createNewChildElement ("Entry");
+                entryEl->setAttribute ("slot",  e.slot);
+                entryEl->setAttribute ("loops", e.loops);
             }
         }
 

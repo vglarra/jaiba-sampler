@@ -38,6 +38,7 @@ public:
     /** Publish a new pattern snapshot.  The audio thread picks it up next block. */
     void setPattern (std::shared_ptr<const SeqPattern> p);
     void queuePattern (std::shared_ptr<const SeqPattern> p);   // swap in at the next bar
+    void queueLoopPattern (std::shared_ptr<const SeqPattern> p, int atLoopCount);   // swap at loop boundary
 
     /** Install or refresh a track's sound.  Shares `sound.audio` — no decode. */
     void setTrackSound (int trackIdx, const SeqSound& sound);
@@ -124,6 +125,8 @@ public:
     bool isPlaying() const { return playing.load (std::memory_order_relaxed); }
     double playheadTicks() const { return playheadUI.load (std::memory_order_relaxed); }
     double playheadSongTicks() const { return playheadSongUI.load (std::memory_order_relaxed); }
+    int loopCountValue() const { return loopCount.load (std::memory_order_relaxed); }
+    int swapCountValue() const { return swapCount.load (std::memory_order_relaxed); }
 
     /** Render the pool into `mix` (adds), scaled by `masterGain`. */
     void processBlock (int numSamples, juce::AudioBuffer<float>& mix,
@@ -166,11 +169,18 @@ private:
     // A pattern queued to swap in at the next bar boundary (next-bar slot trigger).
     std::shared_ptr<const SeqPattern> pendingPattern;
 
+    // A pattern queued to swap in at the next LOOP boundary, once loopCount reaches
+    // the target (song mode advances entries sample-accurately).
+    std::shared_ptr<const SeqPattern> pendingLoopPattern;
+    std::atomic<int> pendingSwapAtLoop { -1 };
+    std::atomic<int> swapCount        { 0 };   // increments each time a queued loop pattern swaps in
+
     std::atomic<bool>   playing    { false };
     std::atomic<double> playheadUI { 0.0 };   // ticks within the pattern (step view)
     std::atomic<double> playheadSongUI { 0.0 };   // ticks within the song (block view)
     std::atomic<int>    ppqAtomic  { 960 };   // mirrors the published pattern's PPQ
     std::atomic<int>    totalTicksAtomic { 3840 };
+    std::atomic<int>    loopCount   { 0 };    // increments each time the pattern wraps (song driver)
     std::atomic<float>  masterVolume { 1.0f };
 
     double sampleRate    = 44100.0;
@@ -483,6 +493,15 @@ inline void SequencerEngine::queuePattern (std::shared_ptr<const SeqPattern> p)
     std::atomic_store (&pendingPattern, std::move (p));
 }
 
+// Queue a pattern to swap in at the next loop boundary once loopCount reaches
+// `atLoopCount`.  Song mode advances entries this way, so the groove switch is
+// sample-accurate (the playhead wraps to zero in the same block it swaps).
+inline void SequencerEngine::queueLoopPattern (std::shared_ptr<const SeqPattern> p, int atLoopCount)
+{
+    std::atomic_store (&pendingLoopPattern, std::move (p));
+    pendingSwapAtLoop.store (atLoopCount, std::memory_order_relaxed);
+}
+
 // Halt anything still sounding.  Used by stop() and by start(), so pressing Play
 // always restarts from a clean slate instead of layering over the last run.
 //
@@ -509,6 +528,8 @@ inline void SequencerEngine::start()
     playheadPos = 0.0;
     playheadUI.store (0.0, std::memory_order_relaxed);
     playheadSongUI.store (0.0, std::memory_order_relaxed);
+    loopCount.store (0, std::memory_order_relaxed);
+    swapCount.store (0, std::memory_order_relaxed);
 
     for (int t = 0; t < SeqPattern::kTracks; ++t)
     {
@@ -525,6 +546,10 @@ inline void SequencerEngine::stop()
     playheadPos = 0.0;
     playheadUI.store (0.0, std::memory_order_relaxed);
     playheadSongUI.store (0.0, std::memory_order_relaxed);
+    loopCount.store (0, std::memory_order_relaxed);
+    swapCount.store (0, std::memory_order_relaxed);
+    std::atomic_store (&pendingLoopPattern, std::shared_ptr<const SeqPattern>());
+    pendingSwapAtLoop.store (-1, std::memory_order_relaxed);
 
     // Same pattern the app uses elsewhere for stopping pad voices from the
     // message thread.
@@ -778,8 +803,34 @@ inline void SequencerEngine::processBlock (int numSamples, juce::AudioBuffer<flo
     // position within the pattern loop, so the grid column sweeps the clip even
     // while the track arrangement is longer.
     playheadPos = blockEnd;
+    int wraps = 0;
     while (playheadPos >= songTks)
+    {
         playheadPos -= songTks;
+        ++wraps;
+    }
+    if (wraps > 0)
+        loopCount.fetch_add (wraps, std::memory_order_relaxed);
+
+    // Song-mode entry advance: swap in the queued pattern exactly at the loop
+    // boundary.  playheadPos is already wrapped to ~0, so the new entry starts
+    // from its own bar 0 in the next block.
+    {
+        const int target = pendingSwapAtLoop.load (std::memory_order_relaxed);
+        if (target >= 0 && loopCount.load (std::memory_order_relaxed) >= target)
+        {
+            auto next = std::atomic_load (&pendingLoopPattern);
+            if (next != nullptr)
+            {
+                std::atomic_store (&pendingLoopPattern, std::shared_ptr<const SeqPattern>());
+                pendingSwapAtLoop.store (-1, std::memory_order_relaxed);
+                std::atomic_store (&pattern, next);
+                playheadPos = 0.0;
+                loopCount.store (0, std::memory_order_relaxed);
+                swapCount.fetch_add (1, std::memory_order_relaxed);
+            }
+        }
+    }
 
     playheadUI.store (juce::jmax (0.0, std::fmod (playheadPos, totalTks)), std::memory_order_relaxed);
     playheadSongUI.store (juce::jmax (0.0, playheadPos), std::memory_order_relaxed);

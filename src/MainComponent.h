@@ -281,6 +281,12 @@ private:
     void triggerSlot (int slotIdx);                // perform: switch groove (and tempo) live
     void refreshSlotLauncher ();                   // update the launcher's empty/filled/active/playing states
     void rebuildLayeredPattern ();                 // merge all playing slots into one pattern and publish
+    void toggleSlotInSong (int slotIdx);           // add/remove a slot from the song
+    void playSong ();                              // start playing the song from the top
+    void adoptSongSlot (int entryIdx);             // switch the Seq tab + sounds to a song entry
+    void queueNextSongEntry (int nextIdx, int currentLoops);   // queue the next entry's pattern for a loop-boundary swap
+    void songTimerCallback ();                     // advance the song when the current entry finishes
+    void syncSongOrderToLauncher ();               // push the song's slot order to the launcher
     void applySeqOptions ();                     // session click-sync + sequencer master level
     void setSeqSyncEnabled (bool on);
     void setSeqMasterVolume (float volume);
@@ -960,6 +966,17 @@ private:
     };
     PatternPlayTimer patternPlayTimer { *this };
 
+    // Song mode: advances the song when the current entry finishes its loops.
+    class SongTimer : public juce::Timer
+    {
+    public:
+        SongTimer(MainComponent& o) : owner(o) {}
+        void timerCallback() override { owner.songTimerCallback(); }
+    private:
+        MainComponent& owner;
+    };
+    SongTimer songTimer { *this };
+
     // Live output capture — taps master mix into WAV while user plays live.
     // Audio thread writes to this writer; message thread owns lifetime.
     juce::TimeSliceThread              wavWriterThread { "WAV Writer" };
@@ -984,6 +1001,11 @@ private:
     // Slot launcher state: layered = several slots play at once; single = one groove.
     bool   layeredMode = false;
     std::array<bool, GjmManager::kNumSlots> slotPlaying {};
+
+    // Song mode driver state.
+    int    songIndex       = -1;
+    int    lastSwapCount   = 0;
+    bool   songModeActive  = false;
 
     UiTheme uiTheme = UiTheme::Dark;
     // SafePointer, not raw Label*: some labels (tooltips, transient dialogs)
