@@ -1514,6 +1514,10 @@ juce::TextButton::ConnectedOnRight);
         {
             if (onSeqFromPadsRequested) onSeqFromPadsRequested();
         };
+        seqContent->onUndoRequested = [this]
+        {
+            if (onSeqUndoRequested) onSeqUndoRequested();
+        };
         seqContent->setVisible(false);
         addAndMakeVisible(*seqContent);
 
@@ -6168,6 +6172,7 @@ public:
     std::function<void()>        onSeqEraseRequested;
     std::function<void()>        onSeqClearRequested;
     std::function<void()>        onSeqFromPadsRequested;
+    std::function<void()>        onSeqUndoRequested;
 
     void setSeqTransport (bool playing)
     {

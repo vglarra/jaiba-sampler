@@ -133,6 +133,7 @@ public:
     std::function<void ()>      onEraseRequested;     // steps only
     std::function<void ()>      onClearRequested;     // steps + settings
     std::function<void ()>      onFromPadsRequested;  // clear tracks + recapture from pads
+    std::function<void ()>      onUndoRequested;      // restore the last pattern snapshot
 
     SeqControlPanel();
     ~SeqControlPanel() override = default;
@@ -842,6 +843,7 @@ private:
     juce::TextButton eraseButton { "Erase" };
     juce::TextButton clearButton { "Reset" };
     juce::TextButton fromPadsButton { "From Pads" };
+    juce::TextButton undoButton { "Undo" };
 
     // Grid zoom — widen/narrow each step.  Double-click the readout to reset to 1x.
     class ZoomLabel : public juce::Label
@@ -1336,6 +1338,12 @@ inline SeqControlPanel::SeqControlPanel()
                             "levels and sounds");
     eraseButton.onClick = [this] { if (onEraseRequested) onEraseRequested(); };
     addAndMakeVisible (eraseButton);
+
+    undoButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF2A4A5A));
+    undoButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFC0E0F0));
+    undoButton.setTooltip ("Undo the last sequencer edit (Erase / Reset / From Pads / Clear track)");
+    undoButton.onClick = [this] { if (onUndoRequested) onUndoRequested(); };
+    addAndMakeVisible (undoButton);
 
     clearButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF5A2A2A));
     clearButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFE0C0C0));
@@ -1833,6 +1841,8 @@ inline void SeqControlPanel::resized()
         clearButton.setBounds (bar.removeFromRight (60).reduced (1));
         bar.removeFromRight (4);
         eraseButton.setBounds (bar.removeFromRight (60).reduced (1));
+        bar.removeFromRight (4);
+        undoButton.setBounds (bar.removeFromRight (56).reduced (1));
     }
 
     // Breathing room under the transport row (wider gap than above it).

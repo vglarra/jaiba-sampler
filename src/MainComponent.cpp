@@ -799,6 +799,7 @@ MainComponent::MainComponent()
     sampleCard.onSeqEraseRequested = [this] { eraseSequencerHitsAction(); };
     sampleCard.onSeqClearRequested = [this] { clearSequencerAction(); };
     sampleCard.onSeqFromPadsRequested = [this] { resetTracksFromPadsAction(); };
+    sampleCard.onSeqUndoRequested = [this] { undoSeq(); };
     sampleCard.onSwingChanged = [this] (float swing)
     {
         seqPattern.swing = swing;
@@ -6706,6 +6707,38 @@ void MainComponent::duplicateActiveSlot ()
     sampleCard.showTrimToast ("Duplicated slot " + juce::String (gjmManager.activeSlot + 1), false);
 }
 
+void MainComponent::pushSeqUndo ()
+{
+    // Keep the stack bounded to the last 20 snapshots.
+    seqUndoStack.push_back (seqPattern);
+    if ((int) seqUndoStack.size() > 20)
+        seqUndoStack.erase (seqUndoStack.begin());
+}
+
+void MainComponent::undoSeq ()
+{
+    if (seqUndoStack.empty())
+    {
+        sampleCard.showTrimToast ("Nothing to undo", true);
+        return;
+    }
+
+    seqPattern = seqUndoStack.back();
+    seqUndoStack.pop_back();
+    seqPattern.mode = seqPattern.safeRestoreMode();
+
+    gjmManager.sequenceSlots[(size_t) gjmManager.activeSlot] = seqPattern;
+
+    sampleCard.refreshSequencer();
+    applyActiveTempo();
+    applySeqMode();
+    applyClickSettings();
+    publishSeqPattern();
+    markSessionDirty();
+
+    sampleCard.showTrimToast ("Undone", false);
+}
+
 void MainComponent::playSong ()
 {
     if (gjmManager.song.empty()) return;
@@ -6958,6 +6991,7 @@ void MainComponent::handleSeqTrackAction (int trackIdx, SeqTrackAction action)
 
         case SeqTrackAction::ClearTrack:
         {
+            pushSeqUndo();
             tr.hits.clear();
             tr.sound = SeqSound{};
             tr.sound.sourcePad = trackIdx;
@@ -6969,6 +7003,7 @@ void MainComponent::handleSeqTrackAction (int trackIdx, SeqTrackAction action)
 
         case SeqTrackAction::EraseHits:
         {
+            pushSeqUndo();
             // Drop this track's recorded steps but keep its sound.
             tr.hits.clear();
             sampleCard.showTrimToast ("Track " + juce::String (trackIdx + 1)
@@ -7322,6 +7357,7 @@ void MainComponent::eraseSequencerHitsAction()
 
 void MainComponent::eraseSequencerHits()
 {
+    pushSeqUndo();
     const bool wasPlaying = seqEngine.isPlaying();
 
     stopSequencer();          // rewind to the top...
@@ -7359,6 +7395,7 @@ void MainComponent::clearSequencerAction()
 
 void MainComponent::clearSequencer()
 {
+    pushSeqUndo();
     stopSequencer();
 
     // A default-constructed pattern IS the cleared state: no hits, no captured
@@ -7401,6 +7438,7 @@ void MainComponent::resetTracksFromPadsAction()
 
 void MainComponent::resetTracksFromPads()
 {
+    pushSeqUndo();
     stopSequencer();
 
     for (int t = 0; t < SeqPattern::kTracks; ++t)
@@ -8138,6 +8176,12 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     if (key == juce::KeyPress::escapeKey)
     {
         performPanicReset();
+        return true;  // consumed
+    }
+    if (key == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress ('z', juce::ModifierKeys::ctrlModifier, 0))
+    {
+        undoSeq();
         return true;  // consumed
     }
     return false;

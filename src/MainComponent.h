@@ -286,6 +286,8 @@ private:
     void beginSequencerRecording ();               // start the transport + capture (after any count-in)
     void refreshSlotLauncher ();                   // update the launcher's empty/filled/active/playing states
     void duplicateActiveSlot ();                   // copy the active slot into the next empty slot
+    void pushSeqUndo ();                           // snapshot the active slot's pattern for undo
+    void undoSeq ();                               // restore the last pattern snapshot
     void rebuildLayeredPattern ();                 // merge all playing slots into one pattern and publish
     void toggleSlotInSong (int slotIdx);           // add/remove a slot from the song
     void playSong ();                              // start playing the song from the top
@@ -1019,6 +1021,9 @@ private:
     int sliceSourcePad = -1;
     int sliceCount     = 0;
     juce::File sliceSourceFile;   // auto-clears the slice when a different sample loads
+
+    // Sequencer undo stack (bounded).
+    std::vector<SeqPattern> seqUndoStack;
 
     // Song mode driver state.
     int    songIndex       = -1;
