@@ -679,11 +679,15 @@ MainComponent::MainComponent()
       };
       sampleCard.onTrimRequested = [this] { performTrimAsync(); };
       sampleCard.onSliceRequested = [this] { sliceSampleAcrossPads(); };
+      sampleCard.onScaleRequested = [this] { scaleSampleAcrossPads(); };
       sampleCard.onSliceResetRequested = [this] { resetSliceAction(); };
       sampleCard.onKeysPitchSelected = [this] (int offsetCents)
       {
           // Re-pitch the sample so the tapped key becomes the new centre.
           sampleCard.setPitchOffsetFromMidi (sampleCard.getCenterPitchOffset() + offsetCents);
+          // A Keys pick sets a new centre (like Tune) — it is not a manual pitch
+          // offset, so browsing with Prev/Next starts the next sample natural.
+          sampleCard.setPitchManualState (false);
       };
       sampleCard.onKeysNoteOn = [this] (int cents, float vel)
       {
@@ -2004,6 +2008,7 @@ void MainComponent::loadSampleFile(const juce::File& file)
         sliceCount      = 0;
         sliceSourceFile = juce::File{};
     }
+    autoClearScaleStateForFile (file);
 
     // For single-sample mode, clear existing samples before loading new one
     // This ensures only one sample is active at a time (consistent with Prev/Next navigation)
@@ -2445,7 +2450,7 @@ void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettin
         sample->release         = 0.1;
         sample->startPointSeconds = settings.startPointSeconds;
         sample->endPointSeconds   = settings.endPointSeconds;
-        sample->pitchOffset       = settings.pitchCents;
+        sample->pitchOffset       = settings.pitchCents + settings.basePitchOffset * 100;
 
         auto buffer = std::make_shared<juce::AudioBuffer<float>>(
             (int)reader->numChannels, (int)reader->lengthInSamples);
@@ -2539,9 +2544,9 @@ void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettin
             sound->startSampleAtomic.store(startSmp);
             sound->endSampleAtomic.store(endSmp);
             sound->loopEnabled.store(settings.loopEnabled);
-            sound->pitchOffsetAtomic.store(settings.pitchCents);
+            sound->pitchOffsetAtomic.store(sample->pitchOffset);
             sound->oneShotEnabled.store(settings.oneShotEnabled);
-            sound->baseTuningRatioAtomic.store(1.0f);  // 440 Hz default at startup
+            sound->baseTuningRatioAtomic.store((float)(settings.baseTuningHz / 440.0));
             sound->customAdsrEnabled.store(settings.adsrEnabled);
             sound->customAdsrAttackMs.store(settings.adsrAttackMs);
             sound->customAdsrDecayMs.store(settings.adsrDecayMs);
@@ -2591,7 +2596,7 @@ void MainComponent::preloadGlobalPadEngineAsync(int globalPadIdx, juce::File fil
         sample->release         = 0.1;
         sample->startPointSeconds = settings.startPointSeconds;
         sample->endPointSeconds   = settings.endPointSeconds;
-        sample->pitchOffset       = settings.pitchCents;
+        sample->pitchOffset       = settings.pitchCents + settings.basePitchOffset * 100;
 
         auto buffer = std::make_shared<juce::AudioBuffer<float>>(
             (int)reader->numChannels, (int)reader->lengthInSamples);
@@ -2679,9 +2684,9 @@ void MainComponent::preloadGlobalPadEngineAsync(int globalPadIdx, juce::File fil
             sound->startSampleAtomic.store(startSmp);
             sound->endSampleAtomic.store(endSmp);
             sound->loopEnabled.store(settings.loopEnabled);
-            sound->pitchOffsetAtomic.store(settings.pitchCents);
+            sound->pitchOffsetAtomic.store(sample->pitchOffset);
             sound->oneShotEnabled.store(settings.oneShotEnabled);
-            sound->baseTuningRatioAtomic.store(1.0f);
+            sound->baseTuningRatioAtomic.store((float)(settings.baseTuningHz / 440.0));
             sound->customAdsrEnabled.store(settings.adsrEnabled);
             sound->customAdsrAttackMs.store(settings.adsrAttackMs);
             sound->customAdsrDecayMs.store(settings.adsrDecayMs);
@@ -2833,6 +2838,7 @@ void MainComponent::showKitMenu()
     menu.addItem (9, "Save Bank Kit As...");
     menu.addItem (2, "Load Bank Kit...");
     menu.addItem (7, "Clear Bank Kit...");
+    menu.addItem (8, "Dump Pads to WAV...");
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&kitButton),
         [this] (int result)
@@ -2845,6 +2851,7 @@ void MainComponent::showKitMenu()
             else if (result == 9) saveBankKitAction (true);
             else if (result == 2) loadBankKitAction();
             else if (result == 7) clearBankKitAction();
+            else if (result == 8) dumpPadSamplesAction();
         });
 }
 
@@ -2906,6 +2913,8 @@ void MainComponent::saveKitToFile (const juce::File& file)
 
 void MainComponent::loadKitFromFile (const juce::File& file)
 {
+    clearSpreadState();
+
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr || (xml->getTagName() != "JaibaKit" && xml->getTagName() != "JaivaKit"))
     {
@@ -3093,6 +3102,8 @@ void MainComponent::newKitAction()
 
 void MainComponent::clearAllPadsForNewKit()
 {
+    clearSpreadState();
+
     for (int i = 0; i < PadManager::kMaxPads; ++i)
     {
         // Skip pads that have nothing loaded.
@@ -3179,6 +3190,7 @@ void MainComponent::clearBankKitAction()
 void MainComponent::clearCurrentBankKit()
 {
     const int bank1 = gjmManager.activeBank + 1;
+    clearSpreadState();
 
     // Stop and empty every kit-pad engine, then reset its settings to defaults.
     for (int i = 0; i < PadManager::kMaxPads; ++i)
@@ -3257,6 +3269,145 @@ void MainComponent::clearEngineAudio (PadAudioEngine& engine)
     }
     engine.clearPeakCache();
     engine.muteOutput.store (false);
+}
+
+void MainComponent::dumpPadSamplesAction()
+{
+    // Make sure the selected pad's latest UI settings are in its PadSettings.
+    captureSampleCardToPadSettings (padManager.selectedPadIndex);
+
+    struct Item
+    {
+        int    padIdx = -1;
+        std::shared_ptr<juce::AudioBuffer<float>> audio;
+        double sampleRate = 44100.0;
+        double startSec   = 0.0;
+        double endSec     = -1.0;
+        int    totalCents = 0;
+        juce::String baseName;
+    };
+
+    std::vector<Item> items;
+    for (int i = 0; i < PadManager::kMaxPads; ++i)
+    {
+        const auto& ps = padManager.padSettings[i];
+        if (ps.sampleFilePath.isEmpty() || ! padManager.hasEngine (i)) continue;
+
+        auto& eng = padManager.getEngine (i);
+        auto audio = eng.getSelectedAudioData();
+        if (audio == nullptr || audio->getNumSamples() == 0) continue;
+
+        Item it;
+        it.padIdx     = i;
+        it.audio      = std::move (audio);
+        it.sampleRate = eng.getSelectedSampleRate() > 0.0 ? eng.getSelectedSampleRate() : 44100.0;
+        it.startSec   = ps.startPointSeconds;
+        it.endSec     = ps.endPointSeconds;
+        it.totalCents = ps.pitchCents + ps.basePitchOffset * 100;
+        it.baseName   = juce::File (ps.sampleFilePath).getFileNameWithoutExtension();
+        items.push_back (std::move (it));
+    }
+
+    if (items.empty())
+    {
+        sampleCard.showTrimToast ("No pad samples to dump", true);
+        return;
+    }
+
+    const juce::File startDir = configManager->getLastDirectory().exists()
+        ? configManager->getLastDirectory()
+        : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+
+    dumpFolderChooser = std::make_unique<juce::FileChooser> (
+        "Choose a folder for the dumped pad samples", startDir);
+
+    dumpFolderChooser->launchAsync (
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+        [this, items] (const juce::FileChooser& fc)
+        {
+            auto folder = fc.getResult();
+            if (folder == juce::File{}) return;
+            if (! folder.isDirectory()) folder = folder.getParentDirectory();
+            if (! folder.isDirectory()) return;
+
+            configManager->saveLastDirectory (folder);
+
+            juce::Component::SafePointer<MainComponent> safeThis (this);
+            backgroundThreads.addJob ([safeThis, items, folder]() mutable
+            {
+                int done   = 0;
+                int failed = 0;
+
+                for (const auto& it : items)
+                {
+                    const int numCh  = it.audio->getNumChannels();
+                    const int srcLen = it.audio->getNumSamples();
+                    if (numCh <= 0 || srcLen <= 0) { ++failed; continue; }
+
+                    const int startSmp = juce::jlimit (0, srcLen,
+                                                       (int) std::floor (it.startSec * it.sampleRate));
+                    int endSmp = srcLen;
+                    if (it.endSec > 0.0)
+                        endSmp = juce::jlimit (startSmp + 1, srcLen,
+                                               (int) std::floor (it.endSec * it.sampleRate));
+                    const int regionLen = juce::jmax (1, endSmp - startSmp);
+
+                    double ratio = std::pow (2.0, (double) it.totalCents / 1200.0);
+                    if (! (ratio > 0.0)) ratio = 1.0;
+                    const int outLen = juce::jmax (1, (int) std::ceil ((double) regionLen / ratio));
+
+                    juce::AudioBuffer<float> out (numCh, outLen);
+                    for (int ch = 0; ch < numCh; ++ch)
+                    {
+                        const float* src = it.audio->getReadPointer (ch);
+                        float* dst = out.getWritePointer (ch);
+                        for (int s = 0; s < outLen; ++s)
+                        {
+                            const double pos = (double) startSmp + (double) s * ratio;
+                            const int i0 = (int) std::floor (pos);
+                            const double frac = pos - (double) i0;
+                            const int i1 = i0 + 1;
+                            const float v0 = (i0 >= startSmp && i0 < endSmp) ? src[i0] : 0.0f;
+                            const float v1 = (i1 >= startSmp && i1 < endSmp) ? src[i1] : 0.0f;
+                            dst[s] = v0 + (float) frac * (v1 - v0);
+                        }
+                    }
+
+                    juce::String safeBase = juce::File::createLegalFileName (it.baseName);
+                    if (safeBase.isEmpty()) safeBase = "sample";
+                    const juce::String fileName =
+                        "pad" + juce::String (it.padIdx + 1).paddedLeft ('0', 2)
+                        + "_" + safeBase + ".wav";
+                    const auto outFile = folder.getChildFile (fileName);
+
+                    juce::WavAudioFormat wavFormat;
+                    auto outStream = std::unique_ptr<juce::FileOutputStream> (outFile.createOutputStream());
+                    if (outStream == nullptr) { ++failed; continue; }
+
+                    auto* writer = wavFormat.createWriterFor (outStream.get(), it.sampleRate,
+                                                              (unsigned int) numCh, 24, {}, 0);
+                    if (writer == nullptr) { ++failed; continue; }
+
+                    outStream.release();   // writer owns the stream now
+                    std::unique_ptr<juce::AudioFormatWriter> w (writer);
+                    const bool ok = w->writeFromAudioSampleBuffer (out, 0, outLen);
+                    if (ok) ++done;
+                    else { ++failed; outFile.deleteFile(); }
+                }
+
+                juce::MessageManager::callAsync ([safeThis, folder, done, failed]()
+                {
+                    if (auto* self = safeThis.getComponent())
+                    {
+                        juce::String msg = "Dumped " + juce::String (done)
+                                         + " pad samples to " + folder.getFileName();
+                        if (failed > 0)
+                            msg += " (" + juce::String (failed) + " failed)";
+                        self->sampleCard.showTrimToast (msg, failed > 0);
+                    }
+                });
+            });
+        });
 }
 
 void MainComponent::navigateKit (int direction)
@@ -3475,6 +3626,8 @@ void MainComponent::switchGjmBank (int bankIdx)
 {
     if (bankIdx < 0 || bankIdx >= GjmManager::kNumBanks) return;
     if (!gjmManager.isLoaded) return;
+
+    clearSpreadState();
 
     // Safety fallback: if the bank somehow wasn't pre-parsed (e.g. file added after load),
     // parse it synchronously now (fast XML only, <5ms).
@@ -3885,6 +4038,7 @@ MainComponent::TrimSettingsSnapshot MainComponent::padSettingsToSnapshot (const 
     snap.basePitchOffset          = ps.basePitchOffset;
     snap.centerPitchCents         = ps.centerPitchCents;
     snap.tuneApplied              = ps.tuneApplied;
+    snap.pitchManual              = ps.pitchManual;
     snap.baseTuningHz             = ps.baseTuningHz;
     snap.pitchStepCents           = ps.pitchStepCents;
     snap.detectedNoteName         = ps.detectedNoteName;
@@ -4273,11 +4427,12 @@ void MainComponent::navigateToFile(int index)
         {
             return;
         }
-        loadSampleFileAsync(file, true, false, /*deferTransients=*/true);
+        loadSampleFileAsync(file, true, false, /*deferTransients=*/true,
+                            TrimSettingsSnapshot{}, /*preserveManualPitch=*/true);
     });
 }
 
-void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, bool resetZoom, bool deferTransients, TrimSettingsSnapshot trimSnapshot)
+void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, bool resetZoom, bool deferTransients, TrimSettingsSnapshot trimSnapshot, bool preserveManualPitch)
 {
     // Auto-clear the slice state when a different sample is loaded.
     if (sliceSourcePad >= 0 && file != sliceSourceFile)
@@ -4286,6 +4441,7 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
         sliceCount      = 0;
         sliceSourceFile = juce::File{};
     }
+    autoClearScaleStateForFile (file);
 
     // ── Background thread: read audio data ────────────────────────────────────────
     const juce::int64 tBgStart = (juce::int64)juce::Time::getMillisecondCounter();
@@ -4359,10 +4515,21 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
 
     // ── Message thread: stop audio, restore state, rebuild sampler ────────────────
     juce::MessageManager::callAsync([this, sample, file, autoPlay, resetZoom, deferTransients,
+                                      preserveManualPitch,
                                       peaks = std::move(peaks), peakNumCh, peakNSamples, peakSR,
                                       tBgStart, trimSnapshot]() mutable {
 
         const juce::int64 tMsgStart = (juce::int64)juce::Time::getMillisecondCounter();
+
+        // Capture this BEFORE setWaveform() resets the tune/centre/manual flags.
+        // A manually pitched (untuned) pad keeps its pitch across Prev/Next
+        // browsing.  Tuned pads, scale-generated pads and an explicit load (+)
+        // start the new sample from its natural pitch instead.
+        const bool keepManualPitch = ! trimSnapshot.valid
+                                  && preserveManualPitch
+                                  && sampleCard.isPitchManual()
+                                  && ! sampleCard.isTuneApplied()
+                                  && sampleCard.getBasePitchOffset() == 0;
 
         // ── Step 2: Stop all audio completely ─────────────────────────────────────
         pad().muteOutput.store(true);   // audio thread bails immediately
@@ -4540,6 +4707,7 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
             sampleCard.setBasePitchOffset(trimSnapshot.basePitchOffset);
             sampleCard.setCenterPitchOffset(trimSnapshot.centerPitchCents);
             sampleCard.setTuneAppliedState(trimSnapshot.tuneApplied);
+            sampleCard.setPitchManualState(trimSnapshot.pitchManual);
             sampleCard.setDetectedNoteName(trimSnapshot.detectedNoteName, trimSnapshot.detectedFreqHz);
             sampleCard.setBaseTuningHz(trimSnapshot.baseTuningHz);
             sampleCard.setPitchStepCents(trimSnapshot.pitchStepCents);
@@ -4582,6 +4750,12 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
         }
         else if (configManager != nullptr)
         {
+            if (! keepManualPitch)
+                sampleCard.setPitchOffset(0);
+            sampleCard.setCenterPitchOffset(0);
+            sampleCard.setTuneAppliedState(false);
+            sampleCard.setPitchManualState(keepManualPitch);
+
             // ── NORMAL LOAD: restore from per-sample config key ───────────────────
             auto state = configManager->getSampleState(file);
             if (state.exists)
@@ -4595,6 +4769,8 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
                 sampleCard.setTransientThreshold(state.transientThreshold);
                 sampleCard.setDetectedNoteName(state.detectedNoteName, state.detectedFreqHz);
                 sampleCard.setBasePitchOffset(state.basePitchOffset);
+                sampleCard.setTuneAppliedState(state.basePitchOffset != 0
+                                               || state.detectedNoteName.isNotEmpty());
                 applyAdsrState(state.adsrEnabled, state.adsrAttackMs, state.adsrDecayMs,
                                state.adsrSustain, state.adsrReleaseMs);
                 applyEqState(state.eqEnabled,
@@ -4784,7 +4960,7 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
 void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay,
                                         bool resetZoom, bool deferTransients)
 {
-    loadSampleFileAsync(file, autoPlay, resetZoom, deferTransients, TrimSettingsSnapshot{});
+    loadSampleFileAsync(file, autoPlay, resetZoom, deferTransients, TrimSettingsSnapshot{}, false);
 }
 
 void MainComponent::loadNextSample()
@@ -5484,6 +5660,7 @@ void MainComponent::performTrimAsync()
     snap.basePitchOffset         = sampleCard.getBasePitchOffset();
     snap.centerPitchCents        = sampleCard.getCenterPitchOffset();
     snap.tuneApplied             = sampleCard.isTuneApplied();
+    snap.pitchManual             = sampleCard.isPitchManual();
     snap.baseTuningHz            = sampleCard.getBaseTuningHz();
     snap.pitchStepCents          = sampleCard.getPitchStepCents();
     snap.detectedNoteName        = sampleCard.getDetectedNoteName();
@@ -5801,61 +5978,284 @@ void MainComponent::sliceSampleAcrossPads ()
     sampleCard.showTrimToast ("Sliced into " + juce::String (numSlices) + " pads", false);
 }
 
-void MainComponent::resetSliceAction ()
+//==============================================================================
+// Scale spread — throw a musical scale across all 16 pads from one sample.
+
+void MainComponent::clearSpreadState()
 {
-    if (sliceSourcePad < 0)
-    {
-        sampleCard.showTrimToast ("No slice to reset", true);
-        return;
-    }
-
-    const int count = sliceCount;
-    const int start = sliceSourcePad;
-
-    // Restore slice 0 (the source pad) to the full sample.
-    {
-        auto& ps = padManager.padSettings[start];
-        ps.startPointSeconds = 0.0;
-        ps.endPointSeconds   = sampleCard.getOriginalDuration();
-        if (ps.sampleFilePath.isNotEmpty())
-            preloadPadEngineAsync (start, juce::File (ps.sampleFilePath), ps);
-    }
-
-    // Clear the remaining sliced pads.
-    for (int s = 1; s < count; ++s)
-    {
-        const int padIdx = (start + s) % PadManager::kMaxPads;
-        auto& ps = padManager.padSettings[padIdx];
-        ps.sampleFilePath    = juce::String();
-        ps.startPointSeconds = 0.0;
-        ps.endPointSeconds   = 0.0;
-        ps.loopEnabled       = false;
-        ps.oneShotEnabled    = false;
-
-        if (padManager.hasEngine (padIdx))
-        {
-            auto& engine = padManager.getEngine (padIdx);
-            engine.muteOutput.store (true);
-            engine.clearActiveSoundFlags();
-            engine.forceStopAllVoices();
-            engine.clearSoundsAndVoices();
-            engine.allNotesOff (0, false);
-            {
-                juce::ScopedLock lock (engine.sampleLock);
-                engine.samples.clear();
-                engine.selectedSampleIndex = 0;
-            }
-            engine.clearPeakCache();
-            engine.muteOutput.store (false);
-        }
-    }
-
     sliceSourcePad  = -1;
     sliceCount      = 0;
     sliceSourceFile = juce::File{};
+    scaleSourcePad  = -1;
+    scaleCount      = 0;
+    scaleSourceFile = juce::File{};
+}
+
+void MainComponent::autoClearScaleStateForFile (const juce::File& file)
+{
+    if (scaleSourcePad < 0 || file == scaleSourceFile) return;
+
+    // Only loading a different sample into a pad that belongs to the spread
+    // invalidates it.  Loading library samples into the other pads keeps a mixed
+    // bank's scale group (and its Reset) intact.
+    const int selected = padManager.selectedPadIndex;
+    const int offset = (selected - scaleSourcePad + PadManager::kMaxPads)
+                       % PadManager::kMaxPads;
+    if (offset >= 0 && offset < scaleCount)
+    {
+        scaleSourcePad  = -1;
+        scaleCount      = 0;
+        scaleSourceFile = juce::File{};
+    }
+}
+
+void MainComponent::scaleSampleAcrossPads ()
+{
+    const int selected = padManager.selectedPadIndex;
+
+    // Once a scale is spread, its root pad is locked until Reset.
+    if (scaleSourcePad >= 0 && selected != scaleSourcePad)
+    {
+        sampleCard.showTrimToast ("Reset the scale first to use this pad as scale 0", true);
+        return;
+    }
+
+    const juce::File file = sampleCard.getCurrentAudioFile();
+    if (! file.existsAsFile())
+    {
+        sampleCard.showTrimToast ("No sample loaded to scale", true);
+        return;
+    }
+    if (sampleCard.getOriginalDuration() <= 0.0)
+    {
+        sampleCard.showTrimToast ("Sample has no duration", true);
+        return;
+    }
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Throw scale");
+    menu.addItem (1, "Major");
+    menu.addItem (2, "Natural Minor");
+    menu.addItem (3, "Major Pentatonic");
+    menu.addItem (4, "Minor Pentatonic");
+    menu.addItem (5, "Chromatic");
+
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+        [safeThis, selected, file] (int scaleType)
+        {
+            if (scaleType <= 0) return;
+
+            juce::PopupMenu countMenu;
+            countMenu.addSectionHeader ("How many pads to fill?");
+            for (int n = 2; n <= PadManager::kMaxPads; ++n)
+                countMenu.addItem (n, juce::String (n) + " pads");
+
+            countMenu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                [safeThis, scaleType, selected, file] (int count)
+                {
+                    if (count < 2) return;
+                    if (auto* self = safeThis.getComponent())
+                        self->applyScaleToPads (scaleType, count, selected, file);
+                });
+        });
+}
+
+void MainComponent::applyScaleToPads (int scaleType, int count, int sourcePad,
+                                      const juce::File& file)
+{
+    if (sourcePad < 0 || sourcePad >= PadManager::kMaxPads) return;
+    if (! file.existsAsFile()) return;
+    count = juce::jlimit (2, PadManager::kMaxPads, count);
+
+    // Guard again in case the selection changed while the picker was open.
+    if (scaleSourcePad >= 0 && sourcePad != scaleSourcePad)
+    {
+        sampleCard.showTrimToast ("Reset the scale first to use this pad as scale 0", true);
+        return;
+    }
+
+    // Sync the source pad's UI state into its PadSettings before reading it.
+    if (sourcePad == padManager.selectedPadIndex)
+        captureSampleCardToPadSettings (sourcePad);
+    const auto& src = padManager.padSettings[sourcePad];
+    if (src.sampleFilePath.isEmpty())
+    {
+        sampleCard.showTrimToast ("No sample loaded to scale", true);
+        return;
+    }
+
+    static const int major[]        = { 0, 2, 4, 5, 7, 9, 11 };
+    static const int naturalMinor[] = { 0, 2, 3, 5, 7, 8, 10 };
+    static const int majorPent[]    = { 0, 2, 4, 7, 9 };
+    static const int minorPent[]    = { 0, 3, 5, 7, 10 };
+    static const int chromatic[]    = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+
+    const int* pattern = major;
+    int degreesPerOctave = 7;
+    const char* scaleName = "Major";
+    switch (scaleType)
+    {
+        case 2: pattern = naturalMinor; degreesPerOctave = 7;  scaleName = "Natural Minor"; break;
+        case 3: pattern = majorPent;    degreesPerOctave = 5;  scaleName = "Major Pentatonic"; break;
+        case 4: pattern = minorPent;    degreesPerOctave = 5;  scaleName = "Minor Pentatonic"; break;
+        case 5: pattern = chromatic;    degreesPerOctave = 12; scaleName = "Chromatic"; break;
+        default: break;
+    }
+
+    // Root pitch = the source pad's sounding pitch offset (tuned or natural).
+    const int rootTotalCents = src.basePitchOffset * 100 + src.pitchCents;
+
+    for (int s = 1; s < count; ++s)
+    {
+        const int degree   = s % degreesPerOctave;
+        const int octave   = s / degreesPerOctave;
+        const int interval = octave * 12 + pattern[degree];
+
+        const int padIdx = (sourcePad + s) % PadManager::kMaxPads;
+        auto& ps = padManager.padSettings[padIdx];
+
+        ps.sampleFilePath    = src.sampleFilePath;
+        ps.startPointSeconds = src.startPointSeconds;
+        ps.endPointSeconds   = src.endPointSeconds;
+        ps.loopEnabled       = false;
+        ps.oneShotEnabled    = false;
+        ps.pitchCents        = juce::jlimit (-4800, 4800, rootTotalCents + interval * 100);
+        ps.basePitchOffset   = 0;
+        ps.centerPitchCents  = ps.pitchCents;
+        ps.tuneApplied       = false;
+        ps.pitchManual       = false;
+        ps.detectedNoteName.clear();
+        ps.detectedFreqHz    = 0.0;
+
+        preloadPadEngineAsync (padIdx, file, ps);
+    }
+
+    scaleSourcePad  = sourcePad;
+    scaleCount      = count;
+    scaleSourceFile = file;
 
     markKitDirty();
-    sampleCard.showTrimToast ("Slice reset", false);
+    sampleCard.showTrimToast (juce::String (scaleName) + " scale across "
+                              + juce::String (count) + " pads", false);
+}
+
+void MainComponent::resetSliceAction ()
+{
+    const bool hadSlice = (sliceSourcePad >= 0);
+    const bool hadScale = (scaleSourcePad >= 0);
+    if (! hadSlice && ! hadScale)
+    {
+        sampleCard.showTrimToast ("Nothing to reset", true);
+        return;
+    }
+
+    const int selectedPad = padManager.selectedPadIndex;
+    bool selectedCleared  = false;
+
+    auto clearPadEngine = [this] (int padIdx)
+    {
+        if (! padManager.hasEngine (padIdx)) return;
+        auto& engine = padManager.getEngine (padIdx);
+        engine.muteOutput.store (true);
+        engine.clearActiveSoundFlags();
+        engine.forceStopAllVoices();
+        engine.clearSoundsAndVoices();
+        engine.allNotesOff (0, false);
+        {
+            juce::ScopedLock lock (engine.sampleLock);
+            engine.samples.clear();
+            engine.selectedSampleIndex = 0;
+        }
+        engine.clearPeakCache();
+        engine.muteOutput.store (false);
+    };
+
+    if (hadSlice)
+    {
+        const int count = sliceCount;
+        const int start = sliceSourcePad;
+
+        // Restore slice 0 (the source pad) to the full sample.
+        {
+            auto& ps = padManager.padSettings[start];
+            ps.startPointSeconds = 0.0;
+            ps.endPointSeconds   = sampleCard.getOriginalDuration();
+            if (ps.sampleFilePath.isNotEmpty())
+                preloadPadEngineAsync (start, juce::File (ps.sampleFilePath), ps);
+        }
+
+        for (int s = 1; s < count; ++s)
+        {
+            const int padIdx = (start + s) % PadManager::kMaxPads;
+            if (padIdx == selectedPad) selectedCleared = true;
+            auto& ps = padManager.padSettings[padIdx];
+            ps.sampleFilePath    = juce::String();
+            ps.startPointSeconds = 0.0;
+            ps.endPointSeconds   = 0.0;
+            ps.loopEnabled       = false;
+            ps.oneShotEnabled    = false;
+            padGrid.setPadSampleName (padIdx, {});
+            clearPadEngine (padIdx);
+        }
+
+        sliceSourcePad  = -1;
+        sliceCount      = 0;
+        sliceSourceFile = juce::File{};
+    }
+
+    if (hadScale)
+    {
+        const int start = scaleSourcePad;
+        const int count = scaleCount;
+        for (int s = 1; s < count; ++s)
+        {
+            const int padIdx = (start + s) % PadManager::kMaxPads;
+            if (padIdx == selectedPad) selectedCleared = true;
+            auto& ps = padManager.padSettings[padIdx];
+            ps.sampleFilePath    = juce::String();
+            ps.startPointSeconds = 0.0;
+            ps.endPointSeconds   = 0.0;
+            ps.loopEnabled       = false;
+            ps.oneShotEnabled    = false;
+            ps.pitchCents        = 0;
+            ps.basePitchOffset   = 0;
+            ps.centerPitchCents  = 0;
+            ps.tuneApplied       = false;
+            ps.pitchManual       = false;
+            ps.detectedNoteName.clear();
+            ps.detectedFreqHz    = 0.0;
+            padGrid.setPadSampleName (padIdx, {});
+            clearPadEngine (padIdx);
+        }
+        scaleSourcePad  = -1;
+        scaleCount      = 0;
+        scaleSourceFile = juce::File{};
+    }
+
+    // If the pad shown in the SampleCard was one of the cleared pads, its UI must
+    // follow the cleared engine state.  Leaving the stale waveform/keys up made the
+    // pad look loaded while its engine was empty (no keys/MIDI sound).
+    if (selectedCleared && padSelectionSource != PadSelectionSource::Global)
+    {
+        sampleCard.updateUIFromSettings (padManager.padSettings[selectedPad]);
+        sampleCard.setWaveformFileOnly (juce::File{}, 0, 0);
+        sampleCard.setEmptyState (true);
+
+        currentFolder = juce::File{};
+        {
+            juce::ScopedWriteLock wlock (folderLock);
+            folderAudioFiles.clear();
+        }
+        currentFileIndex = -1;
+    }
+
+    markKitDirty();
+    juce::String msg;
+    if (hadSlice && hadScale) msg = "Slice + scale reset";
+    else if (hadSlice)        msg = "Slice reset";
+    else                      msg = "Scale reset";
+    sampleCard.showTrimToast (msg, false);
 }
 
 //==============================================================================
@@ -8743,6 +9143,7 @@ void MainComponent::captureGlobalPadFromSampleCard (int slotIdx)
     gs.basePitchOffset = sampleCard.getBasePitchOffset();
     gs.centerPitchCents = sampleCard.getCenterPitchOffset();
     gs.tuneApplied      = sampleCard.isTuneApplied();
+    gs.pitchManual      = sampleCard.isPitchManual();
     gs.baseTuningHz    = sampleCard.getBaseTuningHz();
 
     gs.loopEnabled    = sampleCard.isLoopEnabled();
@@ -9131,6 +9532,7 @@ void MainComponent::captureSampleCardToPadSettings(int padIdx)
     ps.basePitchOffset = sampleCard.getBasePitchOffset();
     ps.centerPitchCents = sampleCard.getCenterPitchOffset();
     ps.tuneApplied      = sampleCard.isTuneApplied();
+    ps.pitchManual      = sampleCard.isPitchManual();
     ps.baseTuningHz    = sampleCard.getBaseTuningHz();
     ps.pitchStepCents  = 100; // getGridInterval()-style — use existing SampleCard if needed
 

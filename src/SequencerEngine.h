@@ -383,7 +383,7 @@ inline void SequencerEngine::applyShape (int trackIdx, const PadSettings& ps,
 {
     snd.loopEnabled.store (ps.loopEnabled);
     snd.oneShotEnabled.store (ps.oneShotEnabled);
-    snd.pitchOffsetAtomic.store (ps.pitchCents);
+    snd.pitchOffsetAtomic.store (ps.pitchCents + ps.basePitchOffset * 100);
     snd.customAdsrEnabled.store (ps.adsrEnabled);
     snd.customAdsrAttackMs.store (ps.adsrAttackMs);
     snd.customAdsrDecayMs.store (ps.adsrDecayMs);

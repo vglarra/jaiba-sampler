@@ -106,6 +106,7 @@ private:
         int    basePitchOffset = 0;
         int    centerPitchCents = 0;
         bool   tuneApplied      = false;
+        bool   pitchManual      = false;
         double baseTuningHz    = 440.0;
         int    pitchStepCents  = 100;
         juce::String detectedNoteName;
@@ -164,7 +165,8 @@ private:
     // trimSnapshot: when valid=true, restore all settings from snapshot instead of config lookup.
     // Full form: takes an explicit settings snapshot (trim / kit / GJM loads).
     void loadSampleFileAsync(const juce::File& file, bool autoPlay, bool resetZoom,
-                             bool deferTransients, TrimSettingsSnapshot trimSnapshot);
+                             bool deferTransients, TrimSettingsSnapshot trimSnapshot,
+                             bool preserveManualPitch = false);
     // Convenience overload with an all-defaults snapshot. Declared as a separate
     // overload instead of a `= {}` default argument because GCC rejects a
     // braced-init-list default for a type whose default member initializers are
@@ -210,6 +212,12 @@ private:
     void sliceSampleAcrossPads();
     void resetSliceAction();
 
+    // Scale — throws a musical scale across all 16 pads from the current sample.
+    void scaleSampleAcrossPads();
+    void applyScaleToPads (int scaleType, int count, int sourcePad, const juce::File& file);
+    void autoClearScaleStateForFile (const juce::File& file);
+    void clearSpreadState();
+
     //==============================================================================
     // Normalize — delegates to pad().computeNormGainFromAudio()
     float computeNormGainFromAudio(float targetDb) const
@@ -250,6 +258,7 @@ private:
     void newKitAction();
     void clearBankKitAction();       // confirm + wipe only the current bank's kit
     void clearCurrentBankKit();      // worker for clearBankKitAction() — no confirmation
+    void dumpPadSamplesAction();     // export each loaded kit pad's sample to a WAV
     void clearEngineAudio (PadAudioEngine& engine);   // stop + empty one pad engine
     void clearAllPadsForNewKit();
     void saveKitToFile   (const juce::File& file);
@@ -554,6 +563,7 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<juce::FileChooser> kitFileChooser;  // kept alive during async kit dialogs
     std::unique_ptr<juce::FileChooser> gjmFileChooser;  // kept alive during async GJM dialogs
+    std::unique_ptr<juce::FileChooser> dumpFolderChooser; // kept alive during dump-pads folder pick
     AudioPreviewComponent* activePreviewComp = nullptr;  // non-owning; JUCE owns via fileChooser
     
     //==============================================================================
@@ -1024,6 +1034,11 @@ private:
     int sliceSourcePad = -1;
     int sliceCount     = 0;
     juce::File sliceSourceFile;   // auto-clears the slice when a different sample loads
+
+    // Scale state: the pad that was the scale root and how many pads were filled.
+    int scaleSourcePad = -1;
+    int scaleCount     = 0;
+    juce::File scaleSourceFile;   // auto-clears the scale when a different sample loads
 
     // Sequencer undo stack (bounded).
     std::vector<SeqPattern> seqUndoStack;

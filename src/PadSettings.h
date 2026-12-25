@@ -44,6 +44,7 @@ struct PadSettings
     int    basePitchOffset = 0;      // hidden correction from last Tune run (semitones)
     int    centerPitchCents = 0;     // pitchCents that corresponds to the current centre
     bool   tuneApplied      = false; // Tune button toggles reset when this is set
+    bool   pitchManual      = false; // user-pitched; persisted across Prev/Next browsing
     double baseTuningHz    = 440.0;  // A4 reference frequency [400, 480]
     int    pitchStepCents  = 100;    // Up/Down step size: 100/50/25/33
 
@@ -174,6 +175,7 @@ struct PadSettings
         basePitchOffset = 0;
         centerPitchCents = 0;
         tuneApplied      = false;
+        pitchManual      = false;
         baseTuningHz    = 440.0;
         pitchStepCents  = 100;
         detectedNoteName.clear();
@@ -243,6 +245,7 @@ struct PadSettings
         el.setAttribute ("basePitch",   basePitchOffset);
         el.setAttribute ("centerPitch", centerPitchCents);
         el.setAttribute ("tuneApplied", tuneApplied ? 1 : 0);
+        el.setAttribute ("pitchManual", pitchManual ? 1 : 0);
         el.setAttribute ("tuningHz",    baseTuningHz);
         el.setAttribute ("pitchStep",   pitchStepCents);
         el.setAttribute ("noteName",    detectedNoteName);
@@ -315,6 +318,7 @@ struct PadSettings
         basePitchOffset  = el.getIntAttribute    ("basePitch",   0);
         centerPitchCents = el.getIntAttribute    ("centerPitch", 0);
         tuneApplied      = el.getIntAttribute    ("tuneApplied", 0) != 0;
+        pitchManual      = el.getIntAttribute    ("pitchManual", 0) != 0;
         baseTuningHz     = el.getDoubleAttribute ("tuningHz",    440.0);
         pitchStepCents   = el.getIntAttribute    ("pitchStep",   100);
         detectedNoteName = el.getStringAttribute ("noteName",    "");
@@ -397,6 +401,7 @@ struct PadSettings
         props->setValue(p + "basePitch",     basePitchOffset);
         props->setValue(p + "centerPitch",   centerPitchCents);
         props->setValue(p + "tuneApplied",   tuneApplied);
+        props->setValue(p + "pitchManual",   pitchManual);
         props->setValue(p + "tuningHz",      baseTuningHz);
         props->setValue(p + "pitchStep",     pitchStepCents);
         props->setValue(p + "noteName",      detectedNoteName);
@@ -470,6 +475,7 @@ struct PadSettings
         basePitchOffset = props->getIntValue   (p + "basePitch",   0);
         centerPitchCents = props->getIntValue  (p + "centerPitch", 0);
         tuneApplied      = props->getBoolValue (p + "tuneApplied", false);
+        pitchManual      = props->getBoolValue (p + "pitchManual", false);
         baseTuningHz    = props->getDoubleValue(p + "tuningHz",    440.0);
         pitchStepCents  = props->getIntValue   (p + "pitchStep",   100);
         detectedNoteName= props->getValue      (p + "noteName",    "");

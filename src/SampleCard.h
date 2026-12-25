@@ -1084,6 +1084,7 @@ juce::TextButton::ConnectedOnRight);
             if (newPitch != pitchOffset)
             {
                 pitchOffset = newPitch;
+                pitchManual = true;
                 updatePitchDisplay(pitchOffset);
                 listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); });
             }
@@ -1476,11 +1477,21 @@ juce::TextButton::ConnectedOnRight);
         };
         addAndMakeVisible(sliceButton);
 
-        // Slice reset — restores the source pad to the full sample and clears the
-        // other sliced pads, so a different pad can become slice 0.
+        // Scale button — throws a musical scale across the 16 pads from this sample.
+        scaleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A4A6A));
+        scaleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        scaleButton.setTooltip("Throw a scale across pads from this pad's sample (tuned or natural). Choose scale type and how many pads to fill.");
+        scaleButton.onClick = [this] {
+            if (onScaleRequested)
+                onScaleRequested();
+        };
+        addAndMakeVisible(scaleButton);
+
+        // Slice/scale reset — restores the source pad to the full sample and clears
+        // the other sliced/scaled pads, so a different pad can become the root.
         sliceResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A4A2A));
         sliceResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
-        sliceResetButton.setTooltip("Reset the slice: restore the source pad and clear the other slices");
+        sliceResetButton.setTooltip("Reset the spread: restore the source pad and clear the other sliced/scaled pads");
         sliceResetButton.onClick = [this] {
             if (onSliceResetRequested)
                 onSliceResetRequested();
@@ -2639,6 +2650,7 @@ juce::TextButton::ConnectedOnRight);
                 put (tuneButton, 110);
                 put (trimButton, 110);
                 put (sliceButton, 110);
+                put (scaleButton, 110);
                 put (sliceResetButton, 110);
                 put (keysButton, 110);
                 put (gridSnapButton, 120);
@@ -2765,6 +2777,8 @@ juce::TextButton::ConnectedOnRight);
     void setCenterPitchOffset(int cents) { centerPitchOffset = cents; }
     bool isTuneApplied() const { return tuneApplied; }
     void setTuneAppliedState(bool applied) { tuneApplied = applied; }
+    bool isPitchManual() const { return pitchManual; }
+    void setPitchManualState(bool manual) { pitchManual = manual; }
     float getVolume() const { return (float)volumeKnob.getValue(); }
 
     void setVolume(float volume)
@@ -3072,6 +3086,7 @@ juce::TextButton::ConnectedOnRight);
         cents = juce::jlimit(-4800, 4800, cents);
         if (cents == pitchOffset) return;
         pitchOffset = cents;
+        pitchManual = true;
         updatePitchDisplay(pitchOffset);
         listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); });
     }
@@ -3127,6 +3142,7 @@ juce::TextButton::ConnectedOnRight);
         emptyStateLabel.setVisible(isEmpty);
         if (isEmpty)
         {
+            currentAudioFile = juce::File{};
             if (waveformComponent != nullptr)
                 waveformComponent->setFile(juce::File{});
             sampleNameLabel.setText ("Empty pad", juce::dontSendNotification);
@@ -3147,6 +3163,7 @@ juce::TextButton::ConnectedOnRight);
         setBasePitchOffset (s.basePitchOffset);
         centerPitchOffset  = s.centerPitchCents;
         tuneApplied        = s.tuneApplied || (s.detectedNoteName.isNotEmpty() || s.basePitchOffset != 0);
+        pitchManual        = s.pitchManual;
         setBaseTuningHz    (s.baseTuningHz);
         setPitchStepCents  (s.pitchStepCents);
         setDetectedNoteName(s.detectedNoteName, s.detectedFreqHz);
@@ -3362,6 +3379,7 @@ juce::TextButton::ConnectedOnRight);
         basePitchOffset  = 0;
         centerPitchOffset = 0;
         tuneApplied      = false;
+        pitchManual      = false;
         tuneButton.setButtonText("Tune");
         tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
         tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
@@ -4945,6 +4963,7 @@ void adjustPitchDown()
     if (newOffset >= -4800 && newOffset <= 4800)
     {
         pitchOffset = newOffset;
+        pitchManual = true;
         updatePitchDisplay(pitchOffset);
         listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); });
     }
@@ -4956,6 +4975,7 @@ void adjustPitchUp()
     if (newOffset >= -4800 && newOffset <= 4800)
     {
         pitchOffset = newOffset;
+        pitchManual = true;
         updatePitchDisplay(pitchOffset);
         listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); });
     }
@@ -5408,6 +5428,7 @@ void adjustPitchUp()
     int          tuneOriginalPitchOffset = 0;
     int          tuneOriginalBasePitchOffset = 0;
     bool         tuneApplied = false;
+    bool         pitchManual = false;   // user-pitched; kept across Prev/Next browsing
     std::unique_ptr<TuneAnalyzerThread> tuneThread;
 
     // Transient detection toggle
@@ -5435,6 +5456,7 @@ void adjustPitchUp()
     // Trim feature
     juce::TextButton trimButton { "Trim" };
     juce::TextButton sliceButton { "Slice" };
+    juce::TextButton scaleButton { "Scale" };
     juce::TextButton sliceResetButton { "Reset" };
     juce::TextButton keysButton { "Keys" };
     bool             keysEnabled = false;
@@ -6289,7 +6311,7 @@ void adjustPitchUp()
         };
 
         show ({ &pitchDownButton, &pitchLabel, &pitchUpButton, &pitchStepButton,
-                &tuneButton, &trimButton, &sliceButton, &sliceResetButton, &keysButton,
+                &tuneButton, &trimButton, &sliceButton, &scaleButton, &sliceResetButton, &keysButton,
                 &gridSnapButton, &gridResolutionButton },
               controlsPage == 0);
 
@@ -6450,6 +6472,7 @@ public:
 
     // Fired when the user confirms Slice — MainComponent splits the sample across pads.
     std::function<void()> onSliceRequested;
+    std::function<void()> onScaleRequested;
 
     // Fired when the user confirms Slice Reset — MainComponent restores the pads.
     std::function<void()> onSliceResetRequested;
@@ -6624,7 +6647,7 @@ private:
             &endKnob,   &endKnobLabel,
             &prevEndTransientButton, &nextEndTransientButton,
             &sensDragLabel, &transientCountLabel,
-            &trimButton, &sliceButton, &sliceResetButton, &keysButton})
+            &trimButton, &sliceButton, &scaleButton, &sliceResetButton, &keysButton})
             c->setVisible(showCtrl);
 
         // Choke group sits in the tab bar but is only meaningful on the Controls tab.
@@ -7342,6 +7365,7 @@ private:
     void resetPitchToCenter()
     {
         setPitchOffsetFromMidi (centerPitchOffset);
+        pitchManual = false;
     }
 
     // Tune toggle reset: clear the tune correction and go back to the natural
@@ -7354,6 +7378,7 @@ private:
         pitchOffset      = 0;
         centerPitchOffset = 0;
         tuneApplied      = false;
+        pitchManual      = false;
         detectedNoteName = "";
         detectedFreqHz   = 0.0;
         updatePitchDisplay (0);
@@ -7521,6 +7546,7 @@ private:
         pitchOffset     = (int) std::round ((shiftSemis - (double) baseSemis) * 100.0);
         updatePitchDisplay(pitchOffset);
         tuneApplied = true;
+        pitchManual = false;
         centerPitchOffset = pitchOffset;   // the centred pitch offset for this tune
         setKeyboardCenterNote (nearestMidi);   // highlight the tuned note on the piano
         listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); }); // MainComponent adds base
