@@ -680,6 +680,7 @@ MainComponent::MainComponent()
       sampleCard.onTrimRequested = [this] { performTrimAsync(); };
       sampleCard.onSliceRequested = [this] { sliceSampleAcrossPads(); };
       sampleCard.onScaleRequested = [this] { scaleSampleAcrossPads(); };
+      sampleCard.onShuffleRequested = [this] { shufflePadsAction(); };
       sampleCard.onSliceResetRequested = [this] { resetSliceAction(); };
       sampleCard.onKeysPitchSelected = [this] (int offsetCents)
       {
@@ -5928,7 +5929,7 @@ void MainComponent::sliceSampleAcrossPads ()
 
     // Sync the current pad's settings before reading its sample path.
     captureSampleCardToPadSettings (selected);
-    const auto& src = padManager.padSettings[selected];
+    const PadSettings srcCopy = padManager.padSettings[selected];
 
     // Slice boundaries: detected transients (skipping the leading 0 and the tail).
     std::vector<double> bounds { 0.0 };
@@ -5956,30 +5957,151 @@ void MainComponent::sliceSampleAcrossPads ()
 
     const int numSlices = (int) bounds.size() - 1;
 
-    for (int s = 0; s < numSlices; ++s)
+    auto applySlice = [this, selected, file, bounds, srcCopy, numSlices]()
+    {
+        // A new slice replaces the arrangement for its target pads; drop any stale
+        // scale-spread bookkeeping first so Reset can't later act on old range data.
+        clearSpreadState();
+
+        for (int s = 0; s < numSlices; ++s)
+        {
+            const int padIdx = (selected + s) % PadManager::kMaxPads;
+            const PadSettings slot = padManager.padSettings[padIdx];
+
+            // Start from the source pad's sound settings so a slice never inherits
+            // stale pitch/tune/FX/EQ/volume from whatever pad it replaces.  Pad slot
+            // identity, MIDI routing and UI prefs stay with the slot.
+            PadSettings ps = srcCopy;
+            ps.padIndex           = padIdx;
+            ps.midiNote           = slot.midiNote;
+            ps.midiChannel        = slot.midiChannel;
+            ps.midiDevice         = slot.midiDevice;
+            ps.zoomLevel          = slot.zoomLevel;
+            ps.zoomScrollPosition = slot.zoomScrollPosition;
+            ps.activeTab          = slot.activeTab;
+            ps.savedPatterns      = slot.savedPatterns;
+
+            ps.sampleFilePath    = srcCopy.sampleFilePath;
+            ps.startPointSeconds = bounds[(size_t) s];
+            ps.endPointSeconds   = bounds[(size_t) s + 1];
+            ps.loopEnabled       = false;
+            ps.oneShotEnabled    = false;   // gated: plays while held, releases on note-off
+            if (s > 0)
+                ps.chokeGroup = 0;          // don't let slices choke each other
+
+            padManager.padSettings[padIdx] = ps;
+            preloadPadEngineAsync (padIdx, file, ps);
+        }
+
+        sliceSourcePad  = selected;
+        sliceCount      = numSlices;
+        sliceSourceFile = file;
+
+        markKitDirty();
+        sampleCard.showTrimToast ("Sliced into " + juce::String (numSlices) + " pads", false);
+    };
+
+    // Confirm before replacing other pads that already have samples.  (The source
+    // pad itself is expected to change into slice 0, so it doesn't count.)
+    int overwriteCount = 0;
+    juce::String overwrittenPads;
+    for (int s = 1; s < numSlices; ++s)
     {
         const int padIdx = (selected + s) % kMaxSlices;
-        auto& ps = padManager.padSettings[padIdx];
-
-        ps.sampleFilePath    = src.sampleFilePath;
-        ps.startPointSeconds = bounds[(size_t) s];
-        ps.endPointSeconds   = bounds[(size_t) s + 1];
-        ps.loopEnabled       = false;
-        ps.oneShotEnabled    = false;   // gated: plays while held, releases on note-off
-
-        preloadPadEngineAsync (padIdx, file, ps);
+        if (padManager.padSettings[padIdx].sampleFilePath.isNotEmpty())
+        {
+            ++overwriteCount;
+            if (overwrittenPads.isNotEmpty()) overwrittenPads += ", ";
+            overwrittenPads += "Pad " + juce::String (padIdx + 1);
+        }
     }
 
-    sliceSourcePad  = selected;
-    sliceCount      = numSlices;
-    sliceSourceFile = file;
+    if (overwriteCount == 0)
+    {
+        applySlice();
+        return;
+    }
 
-    markKitDirty();
-    sampleCard.showTrimToast ("Sliced into " + juce::String (numSlices) + " pads", false);
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::AlertWindow::QuestionIcon)
+            .withTitle ("Overwrite Pad Samples")
+            .withMessage ("Slicing will replace " + juce::String (overwriteCount)
+                          + (overwriteCount == 1 ? " pad that already has a sample:\n"
+                                                 : " pads that already have samples:\n")
+                          + overwrittenPads + "\n\n"
+                          "Pad " + juce::String (selected + 1)
+                          + " becomes slice 0; these pads receive the remaining slices.\n"
+                          "This cannot be undone.")
+            .withButton ("Slice")
+            .withButton ("Cancel"),
+        [safeThis, applySlice] (int r)
+        {
+            if (r != 1) return;
+            if (safeThis.getComponent() == nullptr) return;
+            applySlice();
+        });
 }
 
 //==============================================================================
 // Scale spread — throw a musical scale across all 16 pads from one sample.
+
+class ScalePadPickerComponent : public juce::Component
+{
+public:
+    ScalePadPickerComponent (int sourcePad, juce::uint32 padsWithSamples)
+    {
+        for (int i = 0; i < 16; ++i)
+        {
+            auto& b = toggles[(size_t) i];
+            b.setButtonText ("Pad " + juce::String (i + 1));
+            b.setClickingTogglesState (true);
+
+            const bool isSource  = (i == sourcePad);
+            const bool hasSample = ((padsWithSamples >> i) & 1u) != 0;
+            b.setToggleState (isSource || ! hasSample, juce::dontSendNotification);
+            b.setEnabled (! isSource);
+
+            b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF3A3A3A));
+            b.setColour (juce::TextButton::buttonOnColourId,
+                         isSource ? juce::Colour (0xFF2A6A4A) : juce::Colour (0xFF2A5A8A));
+            b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+            b.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFFFFFFFF));
+            if (isSource)
+                b.setTooltip ("Root pad - always included");
+            addAndMakeVisible (b);
+        }
+        setSize (420, 160);
+    }
+
+    juce::uint32 getMask() const
+    {
+        juce::uint32 m = 0;
+        for (int i = 0; i < 16; ++i)
+            if (toggles[(size_t) i].getToggleState())
+                m |= (1u << i);
+        return m;
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (2);
+        const int cellW = area.getWidth() / 4;
+        const int cellH = area.getHeight() / 4;
+        for (int i = 0; i < 16; ++i)
+        {
+            const int col = i % 4;
+            const int row = i / 4;
+            toggles[(size_t) i].setBounds (area.getX() + col * cellW + 2,
+                                           area.getY() + row * cellH + 2,
+                                           cellW - 4, cellH - 4);
+        }
+    }
+
+private:
+    std::array<juce::TextButton, 16> toggles;
+};
 
 void MainComponent::clearSpreadState()
 {
@@ -5988,6 +6110,7 @@ void MainComponent::clearSpreadState()
     sliceSourceFile = juce::File{};
     scaleSourcePad  = -1;
     scaleCount      = 0;
+    scalePadMask    = 0;
     scaleSourceFile = juce::File{};
 }
 
@@ -5999,14 +6122,138 @@ void MainComponent::autoClearScaleStateForFile (const juce::File& file)
     // invalidates it.  Loading library samples into the other pads keeps a mixed
     // bank's scale group (and its Reset) intact.
     const int selected = padManager.selectedPadIndex;
-    const int offset = (selected - scaleSourcePad + PadManager::kMaxPads)
-                       % PadManager::kMaxPads;
-    if (offset >= 0 && offset < scaleCount)
+    const bool inSpread = (scalePadMask & (1u << selected)) != 0;
+    if (inSpread)
     {
         scaleSourcePad  = -1;
         scaleCount      = 0;
+        scalePadMask    = 0;
         scaleSourceFile = juce::File{};
     }
+}
+
+void MainComponent::shufflePadsAction()
+{
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::AlertWindow::QuestionIcon)
+            .withTitle ("Shuffle Pads")
+            .withMessage ("Shuffle all 16 kit pads into a random order?\n\n"
+                          "Every pad's sample and sound settings move to a random pad slot.\n"
+                          "MIDI routing and pad numbers stay with the slots.\n"
+                          "This affects all 16 pads and cannot be undone.")
+            .withButton ("Shuffle")
+            .withButton ("Cancel"),
+        [this] (int r)
+        {
+            if (r != 1) return;
+
+            const int selected = padManager.selectedPadIndex;
+            if (padSelectionSource != PadSelectionSource::Global)
+                captureSampleCardToPadSettings (selected);
+
+            clearSpreadState();
+
+            std::array<PadSettings, PadManager::kMaxPads> old;
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+                old[(size_t) i] = padManager.padSettings[i];
+
+            std::array<int, PadManager::kMaxPads> order {};
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+                order[(size_t) i] = i;
+
+            auto& rng = juce::Random::getSystemRandom();
+            for (int i = PadManager::kMaxPads - 1; i > 0; --i)
+            {
+                const int j = rng.nextInt (i + 1);
+                std::swap (order[(size_t) i], order[(size_t) j]);
+            }
+
+            // Never return the exact same order.
+            bool identical = true;
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+                if (order[(size_t) i] != i) { identical = false; break; }
+            if (identical)
+                std::swap (order[0], order[1]);
+
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+            {
+                PadSettings ns = old[(size_t) order[(size_t) i]];
+                ns.padIndex = i;
+
+                // Slot identity / routing stays with the physical pad.
+                ns.midiNote    = old[(size_t) i].midiNote;
+                ns.midiChannel = old[(size_t) i].midiChannel;
+                ns.midiDevice  = old[(size_t) i].midiDevice;
+
+                // UI-only preferences stay with the slot.
+                ns.zoomLevel          = old[(size_t) i].zoomLevel;
+                ns.zoomScrollPosition = old[(size_t) i].zoomScrollPosition;
+                ns.activeTab          = old[(size_t) i].activeTab;
+
+                padManager.padSettings[i] = ns;
+            }
+
+            // Stop every pad, then reload the shuffled contents.
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+                if (padManager.hasEngine (i))
+                    clearEngineAudio (padManager.getEngine (i));
+
+            const bool gPadSelected = (padSelectionSource == PadSelectionSource::Global
+                                       && selectedGlobalPadIndex >= 0);
+
+            for (int i = 0; i < PadManager::kMaxPads; ++i)
+            {
+                const auto& ps = padManager.padSettings[i];
+                padGrid.setPadSampleName (i, ps.sampleFilePath.isEmpty()
+                                             ? juce::String{}
+                                             : juce::File (ps.sampleFilePath).getFileName());
+                if (ps.sampleFilePath.isEmpty()) continue;
+
+                const juce::File f (ps.sampleFilePath);
+                if (! f.existsAsFile()) continue;
+
+                if (! gPadSelected && i == selected)
+                {
+                    currentFolder = f.getParentDirectory();
+                    {
+                        juce::ScopedWriteLock wlock (folderLock);
+                        folderAudioFiles.clear();
+                    }
+                    currentFileIndex = -1;
+                    sampleCard.restoreZoomAndScroll (1.0, 0.0f);
+                    loadSampleFileAsync (f, /*autoPlay=*/false, /*resetZoom=*/true,
+                                         /*deferTransients=*/false,
+                                         padSettingsToSnapshot (ps));
+                }
+                else
+                {
+                    preloadPadEngineAsync (i, f, ps);
+                }
+            }
+
+            if (! gPadSelected)
+            {
+                const auto& selPs = padManager.padSettings[selected];
+                const bool hasSel = selPs.sampleFilePath.isNotEmpty()
+                                    && juce::File (selPs.sampleFilePath).existsAsFile();
+                if (! hasSel)
+                {
+                    sampleCard.updateUIFromSettings (selPs);
+                    sampleCard.setWaveformFileOnly (juce::File{}, 0, 0);
+                    sampleCard.setEmptyState (true);
+                    currentFolder = juce::File{};
+                    {
+                        juce::ScopedWriteLock wlock (folderLock);
+                        folderAudioFiles.clear();
+                    }
+                    currentFileIndex = -1;
+                }
+            }
+
+            markKitDirty();
+            sampleCard.showTrimToast ("Pads shuffled", false);
+        });
 }
 
 void MainComponent::scaleSampleAcrossPads ()
@@ -6050,23 +6297,67 @@ void MainComponent::scaleSampleAcrossPads ()
             countMenu.addSectionHeader ("How many pads to fill?");
             for (int n = 2; n <= PadManager::kMaxPads; ++n)
                 countMenu.addItem (n, juce::String (n) + " pads");
+            countMenu.addSeparator();
+            countMenu.addItem (100, "Choose pads (checkbox)...");
 
             countMenu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
-                [safeThis, scaleType, selected, file] (int count)
+                [safeThis, scaleType, selected, file] (int choice)
                 {
-                    if (count < 2) return;
-                    if (auto* self = safeThis.getComponent())
-                        self->applyScaleToPads (scaleType, count, selected, file);
+                    if (choice <= 0) return;
+                    auto* self = safeThis.getComponent();
+                    if (self == nullptr) return;
+
+                    if (choice == 100)
+                    {
+                        self->showScalePadPicker (scaleType, selected, file);
+                        return;
+                    }
+                    if (choice < 2) return;
+
+                    juce::uint32 mask = 0;
+                    for (int s = 0; s < choice; ++s)
+                        mask |= (1u << ((selected + s) % PadManager::kMaxPads));
+                    self->applyScaleToPads (scaleType, selected, file, mask);
                 });
         });
 }
 
-void MainComponent::applyScaleToPads (int scaleType, int count, int sourcePad,
-                                      const juce::File& file)
+void MainComponent::showScalePadPicker (int scaleType, int sourcePad, const juce::File& file)
+{
+    juce::uint32 padsWithSamples = 0;
+    for (int i = 0; i < PadManager::kMaxPads; ++i)
+        if (padManager.padSettings[i].sampleFilePath.isNotEmpty())
+            padsWithSamples |= (1u << i);
+
+    auto* picker = new ScalePadPickerComponent (sourcePad, padsWithSamples);
+    auto* aw = new juce::AlertWindow ("Choose pads to scale",
+        "Check the pads that should get the scale. Pad " + juce::String (sourcePad + 1)
+        + " is the root and is always included.\n"
+        "Empty pads are pre-checked; pads that already have samples stay untouched unless you check them.",
+        juce::AlertWindow::NoIcon);
+    aw->addCustomComponent (picker);
+    aw->addButton ("Scale", 1);
+    aw->addButton ("Cancel", 0);
+
+    aw->enterModalState (true, juce::ModalCallbackFunction::create (
+        [this, picker, scaleType, sourcePad, file] (int result)
+        {
+            if (result != 1) return;
+            const juce::uint32 mask = picker->getMask();
+            if (mask == (1u << sourcePad))
+            {
+                sampleCard.showTrimToast ("Select at least one other pad to scale", true);
+                return;
+            }
+            applyScaleToPads (scaleType, sourcePad, file, mask);
+        }), true);
+}
+
+void MainComponent::applyScaleToPads (int scaleType, int sourcePad, const juce::File& file,
+                                      juce::uint32 padMask)
 {
     if (sourcePad < 0 || sourcePad >= PadManager::kMaxPads) return;
     if (! file.existsAsFile()) return;
-    count = juce::jlimit (2, PadManager::kMaxPads, count);
 
     // Guard again in case the selection changed while the picker was open.
     if (scaleSourcePad >= 0 && sourcePad != scaleSourcePad)
@@ -6103,16 +6394,34 @@ void MainComponent::applyScaleToPads (int scaleType, int count, int sourcePad,
         default: break;
     }
 
+    // Collect the target pads in scale order, starting after the root and wrapping.
+    const juce::uint32 mask = (padMask | (1u << sourcePad)) & 0xFFFFu;
+    std::vector<int> targets;
+    targets.reserve (15);
+    for (int s = 1; s < PadManager::kMaxPads; ++s)
+    {
+        const int idx = (sourcePad + s) % PadManager::kMaxPads;
+        if ((mask & (1u << idx)) != 0)
+            targets.push_back (idx);
+    }
+
+    if (targets.empty())
+    {
+        sampleCard.showTrimToast ("Select at least one other pad to scale", true);
+        return;
+    }
+
     // Root pitch = the source pad's sounding pitch offset (tuned or natural).
     const int rootTotalCents = src.basePitchOffset * 100 + src.pitchCents;
 
-    for (int s = 1; s < count; ++s)
+    for (size_t k = 0; k < targets.size(); ++k)
     {
+        const int s = (int) k + 1;
         const int degree   = s % degreesPerOctave;
         const int octave   = s / degreesPerOctave;
         const int interval = octave * 12 + pattern[degree];
 
-        const int padIdx = (sourcePad + s) % PadManager::kMaxPads;
+        const int padIdx = targets[k];
         auto& ps = padManager.padSettings[padIdx];
 
         ps.sampleFilePath    = src.sampleFilePath;
@@ -6132,12 +6441,13 @@ void MainComponent::applyScaleToPads (int scaleType, int count, int sourcePad,
     }
 
     scaleSourcePad  = sourcePad;
-    scaleCount      = count;
+    scaleCount      = (int) targets.size() + 1;
+    scalePadMask    = mask;
     scaleSourceFile = file;
 
     markKitDirty();
     sampleCard.showTrimToast (juce::String (scaleName) + " scale across "
-                              + juce::String (count) + " pads", false);
+                              + juce::String (scaleCount) + " pads", false);
 }
 
 void MainComponent::resetSliceAction ()
@@ -6180,7 +6490,7 @@ void MainComponent::resetSliceAction ()
         {
             auto& ps = padManager.padSettings[start];
             ps.startPointSeconds = 0.0;
-            ps.endPointSeconds   = sampleCard.getOriginalDuration();
+            ps.endPointSeconds   = -1.0;   // full file (don't depend on the displayed pad's duration)
             if (ps.sampleFilePath.isNotEmpty())
                 preloadPadEngineAsync (start, juce::File (ps.sampleFilePath), ps);
         }
@@ -6207,11 +6517,13 @@ void MainComponent::resetSliceAction ()
     if (hadScale)
     {
         const int start = scaleSourcePad;
-        const int count = scaleCount;
-        for (int s = 1; s < count; ++s)
+        const juce::uint32 mask = scalePadMask;
+        for (int padIdx = 0; padIdx < PadManager::kMaxPads; ++padIdx)
         {
-            const int padIdx = (start + s) % PadManager::kMaxPads;
+            if (padIdx == start) continue;                 // root pad stays
+            if ((mask & (1u << padIdx)) == 0) continue;    // not part of the spread
             if (padIdx == selectedPad) selectedCleared = true;
+
             auto& ps = padManager.padSettings[padIdx];
             ps.sampleFilePath    = juce::String();
             ps.startPointSeconds = 0.0;
@@ -6230,6 +6542,7 @@ void MainComponent::resetSliceAction ()
         }
         scaleSourcePad  = -1;
         scaleCount      = 0;
+        scalePadMask    = 0;
         scaleSourceFile = juce::File{};
     }
 

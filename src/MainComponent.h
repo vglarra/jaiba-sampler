@@ -212,11 +212,16 @@ private:
     void sliceSampleAcrossPads();
     void resetSliceAction();
 
-    // Scale — throws a musical scale across all 16 pads from the current sample.
+    // Scale — throws a musical scale across chosen pads from the current sample.
     void scaleSampleAcrossPads();
-    void applyScaleToPads (int scaleType, int count, int sourcePad, const juce::File& file);
+    void applyScaleToPads (int scaleType, int sourcePad, const juce::File& file,
+                           juce::uint32 padMask);
+    void showScalePadPicker (int scaleType, int sourcePad, const juce::File& file);
     void autoClearScaleStateForFile (const juce::File& file);
     void clearSpreadState();
+
+    // Shuffle — randomly reorders the 16 kit pads (with confirmation).
+    void shufflePadsAction();
 
     //==============================================================================
     // Normalize — delegates to pad().computeNormGainFromAudio()
@@ -1038,6 +1043,7 @@ private:
     // Scale state: the pad that was the scale root and how many pads were filled.
     int scaleSourcePad = -1;
     int scaleCount     = 0;
+    juce::uint32 scalePadMask = 0;   // bit per pad filled by the spread (incl. root)
     juce::File scaleSourceFile;   // auto-clears the scale when a different sample loads
 
     // Sequencer undo stack (bounded).

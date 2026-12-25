@@ -1487,6 +1487,16 @@ juce::TextButton::ConnectedOnRight);
         };
         addAndMakeVisible(scaleButton);
 
+        // Shuffle button — randomises all 16 pad positions (with confirmation).
+        shuffleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A2A5A));
+        shuffleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        shuffleButton.setTooltip("Randomly shuffle all 16 pads into a new order (asks before shuffling)");
+        shuffleButton.onClick = [this] {
+            if (onShuffleRequested)
+                onShuffleRequested();
+        };
+        addAndMakeVisible(shuffleButton);
+
         // Slice/scale reset — restores the source pad to the full sample and clears
         // the other sliced/scaled pads, so a different pad can become the root.
         sliceResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A4A2A));
@@ -2651,6 +2661,7 @@ juce::TextButton::ConnectedOnRight);
                 put (trimButton, 110);
                 put (sliceButton, 110);
                 put (scaleButton, 110);
+                put (shuffleButton, 110);
                 put (sliceResetButton, 110);
                 put (keysButton, 110);
                 put (gridSnapButton, 120);
@@ -5457,6 +5468,7 @@ void adjustPitchUp()
     juce::TextButton trimButton { "Trim" };
     juce::TextButton sliceButton { "Slice" };
     juce::TextButton scaleButton { "Scale" };
+    juce::TextButton shuffleButton { "Shuffle" };
     juce::TextButton sliceResetButton { "Reset" };
     juce::TextButton keysButton { "Keys" };
     bool             keysEnabled = false;
@@ -6311,7 +6323,7 @@ void adjustPitchUp()
         };
 
         show ({ &pitchDownButton, &pitchLabel, &pitchUpButton, &pitchStepButton,
-                &tuneButton, &trimButton, &sliceButton, &scaleButton, &sliceResetButton, &keysButton,
+                &tuneButton, &trimButton, &sliceButton, &scaleButton, &shuffleButton, &sliceResetButton, &keysButton,
                 &gridSnapButton, &gridResolutionButton },
               controlsPage == 0);
 
@@ -6473,6 +6485,7 @@ public:
     // Fired when the user confirms Slice — MainComponent splits the sample across pads.
     std::function<void()> onSliceRequested;
     std::function<void()> onScaleRequested;
+    std::function<void()> onShuffleRequested;
 
     // Fired when the user confirms Slice Reset — MainComponent restores the pads.
     std::function<void()> onSliceResetRequested;
@@ -6647,7 +6660,7 @@ private:
             &endKnob,   &endKnobLabel,
             &prevEndTransientButton, &nextEndTransientButton,
             &sensDragLabel, &transientCountLabel,
-            &trimButton, &sliceButton, &scaleButton, &sliceResetButton, &keysButton})
+            &trimButton, &sliceButton, &scaleButton, &shuffleButton, &sliceResetButton, &keysButton})
             c->setVisible(showCtrl);
 
         // Choke group sits in the tab bar but is only meaningful on the Controls tab.
