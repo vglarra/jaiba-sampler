@@ -80,8 +80,21 @@ struct PadSettings
     float eq2Freq = 500.0f,  eq2Gain = 0.0f, eq2Q = 1.0f;  int eq2Mode = 2;
     float eq3Freq = 8000.0f, eq3Gain = 0.0f, eq3Q = 1.0f;  int eq3Mode = 2;
 
+    // Per-pad FX (delay + reverb).
+    bool  fxDelayEnabled  = false;
+    float fxDelayTimeSec  = 0.25f;
+    float fxDelayFeedback = 0.30f;
+    float fxDelayMix      = 0.30f;
+    bool  fxReverbEnabled = false;
+    float fxReverbSize    = 0.50f;
+    float fxReverbDamping = 0.50f;
+    float fxReverbMix     = 0.30f;
+
     // Pad gain — independent amplification/attenuation applied in EQ tab (0.0–2.0, default 1.0)
     float padGain = 1.0f;
+
+    // Per-pad stereo balance (-1 left .. +1 right, 0 = centre).
+    float pan = 0.0f;
 
     //==========================================================================
     // Start / end markers
@@ -181,6 +194,17 @@ struct PadSettings
         eq2Freq = 500.0f;  eq2Gain = 0.0f; eq2Q = 1.0f; eq2Mode = 2;
         eq3Freq = 8000.0f; eq3Gain = 0.0f; eq3Q = 1.0f; eq3Mode = 2;
 
+        fxDelayEnabled  = false;
+        fxDelayTimeSec  = 0.25f;
+        fxDelayFeedback = 0.30f;
+        fxDelayMix      = 0.30f;
+        fxReverbEnabled = false;
+        fxReverbSize    = 0.50f;
+        fxReverbDamping = 0.50f;
+        fxReverbMix     = 0.30f;
+
+        pan = 0.0f;
+
         startPointSeconds = 0.0;
         endPointSeconds   = -1.0;
 
@@ -231,7 +255,16 @@ struct PadSettings
         el.setAttribute ("eq1f",        (double)eq1Freq);  el.setAttribute ("eq1g", (double)eq1Gain); el.setAttribute ("eq1q", (double)eq1Q); el.setAttribute ("eq1m", eq1Mode);
         el.setAttribute ("eq2f",        (double)eq2Freq);  el.setAttribute ("eq2g", (double)eq2Gain); el.setAttribute ("eq2q", (double)eq2Q); el.setAttribute ("eq2m", eq2Mode);
         el.setAttribute ("eq3f",        (double)eq3Freq);  el.setAttribute ("eq3g", (double)eq3Gain); el.setAttribute ("eq3q", (double)eq3Q); el.setAttribute ("eq3m", eq3Mode);
+        el.setAttribute ("fxDlyEn",      fxDelayEnabled ? 1 : 0);
+        el.setAttribute ("fxDlyTime",    (double)fxDelayTimeSec);
+        el.setAttribute ("fxDlyFb",      (double)fxDelayFeedback);
+        el.setAttribute ("fxDlyMix",     (double)fxDelayMix);
+        el.setAttribute ("fxRevEn",      fxReverbEnabled ? 1 : 0);
+        el.setAttribute ("fxRevSize",    (double)fxReverbSize);
+        el.setAttribute ("fxRevDamp",    (double)fxReverbDamping);
+        el.setAttribute ("fxRevMix",     (double)fxReverbMix);
         el.setAttribute ("padGain",     (double)padGain);
+        el.setAttribute ("pan",         (double)pan);
         el.setAttribute ("startSec",    startPointSeconds);
         el.setAttribute ("endSec",      endPointSeconds);
         el.setAttribute ("transEn",     transientDetectionEnabled ? 1 : 0);
@@ -291,7 +324,16 @@ struct PadSettings
         eq1Freq  = (float)el.getDoubleAttribute ("eq1f", 100.0);  eq1Gain = (float)el.getDoubleAttribute ("eq1g", 0.0); eq1Q = (float)el.getDoubleAttribute ("eq1q", 1.0); eq1Mode = el.getIntAttribute ("eq1m", 2);
         eq2Freq  = (float)el.getDoubleAttribute ("eq2f", 500.0);  eq2Gain = (float)el.getDoubleAttribute ("eq2g", 0.0); eq2Q = (float)el.getDoubleAttribute ("eq2q", 1.0); eq2Mode = el.getIntAttribute ("eq2m", 2);
         eq3Freq  = (float)el.getDoubleAttribute ("eq3f", 8000.0); eq3Gain = (float)el.getDoubleAttribute ("eq3g", 0.0); eq3Q = (float)el.getDoubleAttribute ("eq3q", 1.0); eq3Mode = el.getIntAttribute ("eq3m", 2);
+        fxDelayEnabled  = el.getIntAttribute    ("fxDlyEn",  0) != 0;
+        fxDelayTimeSec  = (float)el.getDoubleAttribute ("fxDlyTime", 0.25);
+        fxDelayFeedback = (float)el.getDoubleAttribute ("fxDlyFb",   0.30);
+        fxDelayMix      = (float)el.getDoubleAttribute ("fxDlyMix",  0.30);
+        fxReverbEnabled = el.getIntAttribute    ("fxRevEn",  0) != 0;
+        fxReverbSize    = (float)el.getDoubleAttribute ("fxRevSize", 0.50);
+        fxReverbDamping = (float)el.getDoubleAttribute ("fxRevDamp", 0.50);
+        fxReverbMix     = (float)el.getDoubleAttribute ("fxRevMix",  0.30);
         padGain  = (float)el.getDoubleAttribute ("padGain", 1.0);
+        pan      = (float)el.getDoubleAttribute ("pan",     0.0);
         startPointSeconds = el.getDoubleAttribute ("startSec",   0.0);
         endPointSeconds   = el.getDoubleAttribute ("endSec",    -1.0);
         transientDetectionEnabled = el.getIntAttribute    ("transEn",      1) != 0;
@@ -375,6 +417,7 @@ struct PadSettings
         props->setValue(p + "eq3q",          (double)eq3Q);
         props->setValue(p + "eq3m",          eq3Mode);
         props->setValue(p + "padGain",       (double)padGain);
+        props->setValue(p + "pan",           (double)pan);
 
         props->setValue(p + "startSec",      startPointSeconds);
         props->setValue(p + "endSec",        endPointSeconds);
@@ -444,6 +487,7 @@ struct PadSettings
         eq3Q      = (float)props->getDoubleValue(p + "eq3q",    1.0);
         eq3Mode   =        props->getIntValue   (p + "eq3m",     2);
         padGain   = (float)props->getDoubleValue(p + "padGain", 1.0);
+        pan       = (float)props->getDoubleValue(p + "pan",     0.0);
 
         startPointSeconds = props->getDoubleValue(p + "startSec", 0.0);
         endPointSeconds   = props->getDoubleValue(p + "endSec",  -1.0);

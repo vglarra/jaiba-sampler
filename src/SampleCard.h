@@ -1791,6 +1791,111 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(eqGainLabel);
         eqGainLabel.setVisible(false);
 
+        // ===== PER-PAD PAN (EQ tab) =====
+        panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        panSlider.setRange(-1.0, 1.0, 0.01);
+        panSlider.setValue(0.0, juce::dontSendNotification);
+        panSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xFF3A3A3A));
+        panSlider.setTooltip("Stereo balance: -1 = hard left, 0 = centre, +1 = hard right");
+        panSlider.onValueChange = [this]
+        {
+            listeners.call([this](Listener& l) { l.panChanged((float)panSlider.getValue()); });
+        };
+        addAndMakeVisible(panSlider);
+        panSlider.setVisible(false);
+
+        panLabel.setText("Pan", juce::dontSendNotification);
+        panLabel.setFont(juce::Font(10.0f));
+        panLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+        panLabel.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(panLabel);
+        panLabel.setVisible(false);
+
+        // ===== PER-PAD FX (delay + reverb) =====
+        {
+            auto styleToggle = [](juce::TextButton& b, juce::Colour on)
+            {
+                b.setClickingTogglesState(true);
+                b.setToggleState(false, juce::dontSendNotification);
+                b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+                b.setColour(juce::TextButton::buttonOnColourId, on);
+                b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
+                b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            };
+            auto styleSlider = [](juce::Slider& s)
+            {
+                s.setSliderStyle(juce::Slider::LinearHorizontal);
+                s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+                s.setColour(juce::Slider::trackColourId, juce::Colour(0xFF3A3A3A));
+            };
+            auto styleLabel = [](juce::Label& l)
+            {
+                l.setFont(juce::Font(10.0f));
+                l.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+                l.setJustificationType(juce::Justification::centred);
+            };
+
+            styleToggle(fxDelayButton,  juce::Colour(0xFFFF8C00));  // orange
+            styleToggle(fxReverbButton, juce::Colour(0xFF7B68EE));  // violet
+            styleSlider(fxDelayTimeSlider);
+            styleSlider(fxDelayMixSlider);
+            styleSlider(fxReverbSizeSlider);
+            styleSlider(fxReverbMixSlider);
+            styleLabel(fxDelayTimeLabel);
+            styleLabel(fxDelayMixLabel);
+            styleLabel(fxReverbSizeLabel);
+            styleLabel(fxReverbMixLabel);
+
+            fxDelayButton.setTooltip("Enable / bypass the feedback delay (echo)");
+            fxReverbButton.setTooltip("Enable / bypass the room reverb");
+
+            fxDelayTimeSlider.setRange(0.01, 1.0, 0.01);
+            fxDelayTimeSlider.setValue(fxDelayTimeSec, juce::dontSendNotification);
+            fxDelayMixSlider.setRange(0.0, 1.0, 0.01);
+            fxDelayMixSlider.setValue(fxDelayMix, juce::dontSendNotification);
+            fxReverbSizeSlider.setRange(0.0, 1.0, 0.01);
+            fxReverbSizeSlider.setValue(fxReverbSize, juce::dontSendNotification);
+            fxReverbMixSlider.setRange(0.0, 1.0, 0.01);
+            fxReverbMixSlider.setValue(fxReverbMix, juce::dontSendNotification);
+
+            auto fireFx = [this] { listeners.call([](Listener& l) { l.fxParamsChanged(); }); };
+
+            fxDelayButton.onClick = [this, fireFx] { fxDelayEnabled = fxDelayButton.getToggleState(); fireFx(); };
+            fxReverbButton.onClick = [this, fireFx] { fxReverbEnabled = fxReverbButton.getToggleState(); fireFx(); };
+            fxDelayTimeSlider.onValueChange = [this, fireFx] { fxDelayTimeSec = (float)fxDelayTimeSlider.getValue(); fireFx(); };
+            fxDelayMixSlider.onValueChange  = [this, fireFx] { fxDelayMix = (float)fxDelayMixSlider.getValue(); fireFx(); };
+            fxReverbSizeSlider.onValueChange = [this, fireFx] { fxReverbSize = (float)fxReverbSizeSlider.getValue(); fireFx(); };
+            fxReverbMixSlider.onValueChange  = [this, fireFx] { fxReverbMix = (float)fxReverbMixSlider.getValue(); fireFx(); };
+
+            fxDelayTimeLabel.setText("Time", juce::dontSendNotification);
+            fxDelayMixLabel.setText("Mix", juce::dontSendNotification);
+            fxReverbSizeLabel.setText("Size", juce::dontSendNotification);
+            fxReverbMixLabel.setText("Mix", juce::dontSendNotification);
+
+            addAndMakeVisible(fxDelayButton);
+            addAndMakeVisible(fxReverbButton);
+            addAndMakeVisible(fxDelayTimeSlider);
+            addAndMakeVisible(fxDelayMixSlider);
+            addAndMakeVisible(fxReverbSizeSlider);
+            addAndMakeVisible(fxReverbMixSlider);
+            addAndMakeVisible(fxDelayTimeLabel);
+            addAndMakeVisible(fxDelayMixLabel);
+            addAndMakeVisible(fxReverbSizeLabel);
+            addAndMakeVisible(fxReverbMixLabel);
+
+            fxDelayButton.setVisible(false);
+            fxReverbButton.setVisible(false);
+            fxDelayTimeSlider.setVisible(false);
+            fxDelayMixSlider.setVisible(false);
+            fxReverbSizeSlider.setVisible(false);
+            fxReverbMixSlider.setVisible(false);
+            fxDelayTimeLabel.setVisible(false);
+            fxDelayMixLabel.setVisible(false);
+            fxReverbSizeLabel.setVisible(false);
+            fxReverbMixLabel.setVisible(false);
+        }
+
         // ===== NORMALIZE CONTROLS =====
         // Three mutually-exclusive target dB buttons (default: -6 active)
         auto setupNormTargetBtn = [](juce::TextButton& btn)
@@ -3045,6 +3150,7 @@ juce::TextButton::ConnectedOnRight);
         virtual void bounceEnabledChanged(bool enabled) = 0;
         virtual void mnFreezeEnabledChanged(bool enabled) = 0;
         virtual void chokeGroupChanged(int group) = 0;
+        virtual void fxParamsChanged() = 0;
         virtual void pitchStepCentsChanged(int cents) = 0;
         virtual void adsrParamsChanged(bool enabled, float attackMs, float decayMs, float sustain, float releaseMs) = 0;
         virtual void activeTabChanged(int tabIndex) = 0;
@@ -3058,6 +3164,8 @@ juce::TextButton::ConnectedOnRight);
         virtual void normChanged(bool enabled, float targetDb) = 0;
         // Called when the EQ tab gain knob changes (0.0 = silent, 1.0 = unity, 2.0 = +6dB)
         virtual void padGainChanged(float gain) = 0;
+        // Called when the per-pad pan slider changes (-1 .. +1).
+        virtual void panChanged(float pan) = 0;
         // Rec tab — called when the user hits Record, Stop, or Playback in the Rec tab.
         // quantInBeats: 0.25=1/4, 0.125=1/8, 0.0625=1/16, 0.03125=1/32,
         //               1.0/6.0=1/8 triplet, 1.0/12.0=1/16 triplet
@@ -5559,6 +5667,31 @@ void adjustPitchUp()
     juce::Slider eqGainKnob;
     juce::Label  eqGainLabel;
 
+    // ===== PER-PAD PAN (EQ tab) =====
+    juce::Slider panSlider;
+    juce::Label  panLabel;
+
+    // ===== PER-PAD FX (delay + reverb) =====
+    bool  fxDelayEnabled  = false;
+    float fxDelayTimeSec  = 0.25f;
+    float fxDelayFeedback = 0.30f;
+    float fxDelayMix      = 0.30f;
+    bool  fxReverbEnabled = false;
+    float fxReverbSize    = 0.50f;
+    float fxReverbDamping = 0.50f;
+    float fxReverbMix     = 0.30f;
+
+    juce::TextButton fxDelayButton  { "Delay" };
+    juce::TextButton fxReverbButton { "Reverb" };
+    juce::Slider fxDelayTimeSlider;
+    juce::Slider fxDelayMixSlider;
+    juce::Slider fxReverbSizeSlider;
+    juce::Slider fxReverbMixSlider;
+    juce::Label  fxDelayTimeLabel;
+    juce::Label  fxDelayMixLabel;
+    juce::Label  fxReverbSizeLabel;
+    juce::Label  fxReverbMixLabel;
+
     // ===== NORMALIZE CONTROLS =====
     bool  normEnabled       = false;
     float normTargetDb      = -6.0f;
@@ -6140,6 +6273,18 @@ private:
         eqResetButton.setVisible(showEq);     // same rule
         eqGainKnob.setVisible(showEq);
         eqGainLabel.setVisible(showEq);
+        panSlider.setVisible(showEq);
+        panLabel.setVisible(showEq);
+        fxDelayButton.setVisible(showEq);
+        fxReverbButton.setVisible(showEq);
+        fxDelayTimeSlider.setVisible(showEq);
+        fxDelayMixSlider.setVisible(showEq);
+        fxReverbSizeSlider.setVisible(showEq);
+        fxReverbMixSlider.setVisible(showEq);
+        fxDelayTimeLabel.setVisible(showEq);
+        fxDelayMixLabel.setVisible(showEq);
+        fxReverbSizeLabel.setVisible(showEq);
+        fxReverbMixLabel.setVisible(showEq);
         normTargetMinus12Button.setVisible(showEq);
         normTargetMinus6Button.setVisible(showEq);
         normTargetZeroButton.setVisible(showEq);
@@ -6214,13 +6359,48 @@ private:
         area.removeFromLeft (6);   // gap before EQDisplay
 
         eqGainLabel.setBounds (gainCol.removeFromTop (labelH).reduced (2, 0));
-        eqGainKnob.setBounds  (gainCol.reduced (2));
+        eqGainKnob.setBounds  (gainCol.removeFromTop (gainCol.getHeight() * 3 / 5).reduced (2));
+
+        // Pan below the gain knob in the same column.
+        panLabel.setBounds   (gainCol.removeFromTop (labelH).reduced (2, 0));
+        panSlider.setBounds  (gainCol.reduced (0, 2));
+
+        // Bottom strip: delay + reverb.
+        constexpr int kFxH = 42;
+        auto fxStrip = area.removeFromBottom (kFxH);
+        area.removeFromBottom (4);   // gap
 
         // EQDisplay fills the remaining area.
         if (eqDisplay != nullptr)
             eqDisplay->setBounds(area.reduced(2, 0));
         else
             area.removeFromTop(area.getHeight());
+
+        layoutFxStrip (fxStrip);
+    }
+
+    void layoutFxStrip (juce::Rectangle<int> area)
+    {
+        constexpr int labelH = 13;
+        const int half = area.getWidth() / 2;
+
+        auto doGroup = [&](juce::TextButton& toggle,
+                           juce::Slider& s1, juce::Label& l1,
+                           juce::Slider& s2, juce::Label& l2)
+        {
+            auto col = area.removeFromLeft (half).reduced (4, 2);
+            toggle.setBounds (col.removeFromLeft (62).reduced (2, 6));
+            col.removeFromLeft (4);
+            auto c1 = col.removeFromLeft (col.getWidth() / 2);
+            auto c2 = col;
+            l1.setBounds (c1.removeFromTop (labelH));
+            s1.setBounds (c1.reduced (0, 2));
+            l2.setBounds (c2.removeFromTop (labelH));
+            s2.setBounds (c2.reduced (0, 2));
+        };
+
+        doGroup (fxDelayButton,  fxDelayTimeSlider,  fxDelayTimeLabel,  fxDelayMixSlider,  fxDelayMixLabel);
+        doGroup (fxReverbButton, fxReverbSizeSlider, fxReverbSizeLabel, fxReverbMixSlider, fxReverbMixLabel);
     }
 
     //==============================================================================
@@ -6335,6 +6515,15 @@ public:
             listeners.call([this](Listener& l) { l.padGainChanged(currentEqGain); });
     }
 
+    float getPan() const { return (float)panSlider.getValue(); }
+
+    void setPan(float p, bool notify = false)
+    {
+        panSlider.setValue((double)juce::jlimit(-1.0f, 1.0f, p), juce::dontSendNotification);
+        if (notify)
+            listeners.call([this](Listener& l) { l.panChanged((float)panSlider.getValue()); });
+    }
+
     bool  isEqEnabled()           const { return eqEnabled; }
     // Returns true while the user is actively dragging a control point in the EQ display.
     // Used by MainComponent::eqParamsChanged() to skip resetEqState() and defer disk saves.
@@ -6348,6 +6537,16 @@ public:
     float getEqBandGain(int i)    const { return (i>=0&&i<3) ? eqBands[i].gainDb : 0.0f;   }
     float getEqBandQ(int i)       const { return (i>=0&&i<3) ? eqBands[i].q      : 1.0f;   }
     int   getEqFilterMode(int i)  const { return (i>=0&&i<3) ? eqFilterModes[i]  : 2;      }
+
+    // FX getters (read by MainComponent::fxParamsChanged).
+    bool  isFxDelayEnabled()  const { return fxDelayEnabled;  }
+    float getFxDelayTimeSec()  const { return fxDelayTimeSec;  }
+    float getFxDelayFeedback() const { return fxDelayFeedback; }
+    float getFxDelayMix()      const { return fxDelayMix;      }
+    bool  isFxReverbEnabled()  const { return fxReverbEnabled; }
+    float getFxReverbSize()    const { return fxReverbSize;    }
+    float getFxReverbDamping() const { return fxReverbDamping; }
+    float getFxReverbMix()     const { return fxReverbMix;     }
 
     // Silently restore filter modes (no listener fired) — called from per-sample state load.
     void setEqFilterModes(int m1, int m2, int m3, bool notifyListeners = true)
@@ -6404,6 +6603,26 @@ public:
             eqDisplay->setBands(eqBands);
         }
         if (notifyListeners) fireEqParamsChanged();
+    }
+
+    void setFxParams(bool dlyEn, float dlyTime, float dlyFb, float dlyMix,
+                     bool revEn, float revSize, float revDamp, float revMix)
+    {
+        fxDelayEnabled  = dlyEn;
+        fxDelayTimeSec  = dlyTime;
+        fxDelayFeedback = dlyFb;
+        fxDelayMix      = dlyMix;
+        fxReverbEnabled = revEn;
+        fxReverbSize    = revSize;
+        fxReverbDamping = revDamp;
+        fxReverbMix     = revMix;
+
+        fxDelayButton.setToggleState (fxDelayEnabled, juce::dontSendNotification);
+        fxReverbButton.setToggleState (fxReverbEnabled, juce::dontSendNotification);
+        fxDelayTimeSlider.setValue (fxDelayTimeSec, juce::dontSendNotification);
+        fxDelayMixSlider.setValue  (fxDelayMix,      juce::dontSendNotification);
+        fxReverbSizeSlider.setValue (fxReverbSize,    juce::dontSendNotification);
+        fxReverbMixSlider.setValue  (fxReverbMix,     juce::dontSendNotification);
     }
 
 private:

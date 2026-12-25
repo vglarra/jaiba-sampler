@@ -414,8 +414,10 @@ private:
                          float f2, float g2, float q2,
                          float f3, float g3, float q3) override;
     void eqFilterModesChanged(int mode1, int mode2, int mode3) override;
+    void fxParamsChanged() override;
     void normChanged(bool enabled, float targetDb) override;
     void padGainChanged(float gain) override;
+    void panChanged(float pan) override;
     void beginRecording(double bpm, double quantInBeats,
                         bool metronomeOn, int targetPadIndex, bool overdub) override;
     void proceedWithRecording(double bpm, double quantInBeats,

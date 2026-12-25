@@ -126,6 +126,14 @@ public:
     void prepareToPlay(int /*samplesPerBlockExpected*/, double sampleRate)
     {
         sampler.setCurrentPlaybackSampleRate(sampleRate);
+        currentSampleRate = sampleRate;
+
+        // Size the delay line for up to 1s of delay (2ch), and reset reverb.
+        delayLine.setSize (2, juce::jmax (1, (int)(sampleRate * 1.0)), false, true, true);
+        delayLine.clear();
+        delayWritePos = 0;
+        reverb.setSampleRate (sampleRate);
+        reverb.reset();
 
         if (fftThread != nullptr)
         {
@@ -264,6 +272,10 @@ public:
             }
         }
 
+        // ── Per-pad FX: feedback delay + room reverb ──
+        if (fxDelayEnabled.load() || fxReverbEnabled.load())
+            applyFx (nCh, numSamples);
+
         // ── Push THIS PAD'S audio to FFT (from ownBuffer, not the accumulated mix) ──
         if (fftEnabled)
         {
@@ -321,6 +333,15 @@ public:
         for (int i = 0; i < sampler.getNumVoices(); ++i)
             if (auto* v = dynamic_cast<LoopingSamplerVoice*>(sampler.getVoice(i)))
                 v->forceStop();
+        clearFx();
+    }
+
+    // Clear the FX tails (delay line + reverb) — used on sample change / panic.
+    void clearFx()
+    {
+        delayLine.clear();
+        reverb.reset();
+        delayWritePos = 0;
     }
 
     void clearSoundsAndVoices() { sampler.clearSounds(); }
@@ -731,6 +752,17 @@ public:
     int                  eqFilterModes[3] = { 2, 2, 2 };  // message-thread only
     EqCoeffDoubleBuffer::Coeffs defaultFlatCoeffs[3];
 
+    // Per-pad FX — delay (feedback echo) + reverb (room).  Atomics so the UI can
+    // set them without touching the audio thread.
+    std::atomic<bool>  fxDelayEnabled  { false };
+    std::atomic<float> fxDelayTimeSec  { 0.25f };   // 0.01 .. 1.0
+    std::atomic<float> fxDelayFeedback { 0.30f };   // 0 .. 0.9
+    std::atomic<float> fxDelayMix      { 0.30f };   // 0 .. 1.0 (wet)
+    std::atomic<bool>  fxReverbEnabled { false };
+    std::atomic<float> fxReverbSize    { 0.50f };   // 0 .. 1.0
+    std::atomic<float> fxReverbDamping { 0.50f };   // 0 .. 1.0
+    std::atomic<float> fxReverbMix     { 0.30f };   // 0 .. 1.0 (wet)
+
     // Timing diagnostics: written by audio/MIDI thread, read by UI CPU timer.
     std::atomic<juce::int64> midiNoteOnTicks    { 0 };
     std::atomic<juce::int64> lastMidiLatencyUs  { -1 };
@@ -755,6 +787,12 @@ private:
     // EQ filter state — audio thread only.
     double eqZ1[3][2] {};
     double eqZ2[3][2] {};
+
+    // FX state — audio thread only.
+    double currentSampleRate = 44100.0;
+    juce::AudioBuffer<float> delayLine;
+    int  delayWritePos = 0;
+    juce::Reverb reverb;
 
     //==========================================================================
     // FFT spectrum analyzer
@@ -800,6 +838,57 @@ private:
     std::unique_ptr<FftWorkerThread> fftThread;
     bool fftEnabled = true;   // false for sequencer-pool engines (see the ctor)
     juce::MidiBuffer shiftedMidi;   // reused per block — keeps renderNextBlock allocation-free
+
+    void applyFx (int nCh, int numSamples)
+    {
+        const int chs = juce::jmin (nCh, 2);
+
+        // ---- Feedback delay (echo) ----
+        if (fxDelayEnabled.load())
+        {
+            const float timeSec  = juce::jlimit (0.01f, 1.0f, fxDelayTimeSec.load());
+            const float feedback = juce::jlimit (0.0f, 0.9f, fxDelayFeedback.load());
+            const float mix      = juce::jlimit (0.0f, 1.0f, fxDelayMix.load());
+
+            const int total = delayLine.getNumSamples();
+            const int dLen  = juce::jmin (total, juce::jmax (1, (int)(timeSec * currentSampleRate)));
+
+            for (int ch = 0; ch < chs; ++ch)
+            {
+                float* data = ownBuffer.getWritePointer (ch, 0);
+                float* dl   = delayLine.getWritePointer (ch, 0);
+
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const int rp = (delayWritePos - dLen + i + total) % total;
+                    const int wp = (delayWritePos + i) % total;
+                    const float delayed = dl[rp];
+                    const float in      = data[i];
+                    dl[wp] = in + feedback * delayed;
+                    data[i] = in * (1.0f - mix) + delayed * mix;
+                }
+            }
+            delayWritePos = (delayWritePos + numSamples) % total;
+        }
+
+        // ---- Room reverb ----
+        if (fxReverbEnabled.load())
+        {
+            juce::Reverb::Parameters p;
+            p.roomSize   = juce::jlimit (0.0f, 1.0f, fxReverbSize.load());
+            p.damping    = juce::jlimit (0.0f, 1.0f, fxReverbDamping.load());
+            p.wetLevel   = juce::jlimit (0.0f, 1.0f, fxReverbMix.load());
+            p.dryLevel   = 1.0f;
+            p.width      = 1.0f;
+            p.freezeMode = false;
+            reverb.setParameters (p);
+
+            if (chs == 2)
+                reverb.processStereo (ownBuffer.getWritePointer (0), ownBuffer.getWritePointer (1), numSamples);
+            else
+                reverb.processMono (ownBuffer.getWritePointer (0), numSamples);
+        }
+    }
 
     void processFftOnWorkerThread()
     {

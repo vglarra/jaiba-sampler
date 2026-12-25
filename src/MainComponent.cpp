@@ -4418,6 +4418,24 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
             pad().padGain.store(juce::jlimit(0.0f, 2.0f, gain));
         };
 
+        auto applyFxState = [&]()
+        {
+            const auto& ps = padManager.padSettings[padManager.selectedPadIndex];
+            sampleCard.setFxParams(ps.fxDelayEnabled, ps.fxDelayTimeSec, ps.fxDelayFeedback, ps.fxDelayMix,
+                                   ps.fxReverbEnabled, ps.fxReverbSize, ps.fxReverbDamping, ps.fxReverbMix);
+            auto& eng = pad();
+            eng.fxDelayEnabled.store  (ps.fxDelayEnabled);
+            eng.fxDelayTimeSec.store  (ps.fxDelayTimeSec);
+            eng.fxDelayFeedback.store (ps.fxDelayFeedback);
+            eng.fxDelayMix.store      (ps.fxDelayMix);
+            eng.fxReverbEnabled.store (ps.fxReverbEnabled);
+            eng.fxReverbSize.store    (ps.fxReverbSize);
+            eng.fxReverbDamping.store (ps.fxReverbDamping);
+            eng.fxReverbMix.store     (ps.fxReverbMix);
+            eng.pan.store             (ps.pan);
+            sampleCard.setPan (ps.pan, /*notify=*/false);
+        };
+
         if (trimSnapshot.valid)
         {
             // ── TRIM LOAD / KIT LOAD: restore all settings from snapshot ──────────
@@ -4511,6 +4529,10 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
                 applyPadGain(1.0f);
             }
         }
+
+        // Per-pad FX (delay/reverb) is a pad-level setting: restore it from the
+        // pad's own settings regardless of which sample-load path ran above.
+        applyFxState();
 
         // MIDI routing: resolve rootNote AFTER all restore blocks so kit-loaded
         // and trim-preserved MIDI notes are correctly reflected.  Fall back to a
@@ -5051,6 +5073,22 @@ void MainComponent::eqFilterModesChanged(int mode1, int mode2, int mode3)
     markKitDirty();
 }
 
+void MainComponent::fxParamsChanged()
+{
+    auto& eng = pad();
+    eng.fxDelayEnabled.store  (sampleCard.isFxDelayEnabled());
+    eng.fxDelayTimeSec.store  (sampleCard.getFxDelayTimeSec());
+    eng.fxDelayFeedback.store (sampleCard.getFxDelayFeedback());
+    eng.fxDelayMix.store      (sampleCard.getFxDelayMix());
+    eng.fxReverbEnabled.store (sampleCard.isFxReverbEnabled());
+    eng.fxReverbSize.store    (sampleCard.getFxReverbSize());
+    eng.fxReverbDamping.store (sampleCard.getFxReverbDamping());
+    eng.fxReverbMix.store     (sampleCard.getFxReverbMix());
+
+    captureSampleCardToPadSettings(padManager.selectedPadIndex);
+    markKitDirty();
+}
+
 // computeNormGainFromAudio is defined in PadAudioEngine.h and forwarded
 // via the inline wrapper in MainComponent.h.
 
@@ -5111,6 +5149,14 @@ void MainComponent::padGainChanged(float gain)
 {
     const float g = juce::jlimit(0.0f, 2.0f, gain);
     pad().padGain.store(g);
+    captureSampleCardToPadSettings(padManager.selectedPadIndex);
+    markKitDirty();
+}
+
+void MainComponent::panChanged(float pan)
+{
+    const float p = juce::jlimit(-1.0f, 1.0f, pan);
+    pad().pan.store(p);
     captureSampleCardToPadSettings(padManager.selectedPadIndex);
     markKitDirty();
 }
@@ -8968,6 +9014,7 @@ void MainComponent::captureSampleCardToPadSettings(int padIdx)
 
     // EQ
     ps.padGain   = sampleCard.getEqGain();
+    ps.pan       = sampleCard.getPan();
     ps.eqEnabled = sampleCard.isEqEnabled();
     ps.eq1Freq   = sampleCard.getEqBandFreq(0); ps.eq1Gain = sampleCard.getEqBandGain(0);
     ps.eq1Q      = sampleCard.getEqBandQ(0);    ps.eq1Mode = engine.eqFilterModes[0];
@@ -8975,6 +9022,16 @@ void MainComponent::captureSampleCardToPadSettings(int padIdx)
     ps.eq2Q      = sampleCard.getEqBandQ(1);    ps.eq2Mode = engine.eqFilterModes[1];
     ps.eq3Freq   = sampleCard.getEqBandFreq(2); ps.eq3Gain = sampleCard.getEqBandGain(2);
     ps.eq3Q      = sampleCard.getEqBandQ(2);    ps.eq3Mode = engine.eqFilterModes[2];
+
+    // FX (delay + reverb)
+    ps.fxDelayEnabled  = sampleCard.isFxDelayEnabled();
+    ps.fxDelayTimeSec  = sampleCard.getFxDelayTimeSec();
+    ps.fxDelayFeedback = sampleCard.getFxDelayFeedback();
+    ps.fxDelayMix      = sampleCard.getFxDelayMix();
+    ps.fxReverbEnabled = sampleCard.isFxReverbEnabled();
+    ps.fxReverbSize    = sampleCard.getFxReverbSize();
+    ps.fxReverbDamping = sampleCard.getFxReverbDamping();
+    ps.fxReverbMix     = sampleCard.getFxReverbMix();
 
     // Markers
     {
