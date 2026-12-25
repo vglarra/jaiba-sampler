@@ -443,13 +443,33 @@ MainComponent::MainComponent()
     baseTuningLabel.setTooltip("Base tuning: A4 reference frequency. Drag up/down (Shift = coarse 1 Hz steps). Double-tap = 440 Hz");
     baseTuningLabel.onHzChanged = [this](double newHz)
     {
-        // Propagate to SampleCard (Tune button uses this)
+        newHz = juce::jlimit (400.0, 480.0, newHz);
+
+        // Propagate to the SampleCard (shows this as the reference tuning)
         sampleCard.setBaseTuningHz(newHz);
-        // Propagate to all live sounds
-        float ratio = (float)(newHz / 440.0);
-        for (int i = 0; i < pad().getSynthesiser().getNumSounds(); ++i)
-            if (auto* snd = dynamic_cast<LoopingSamplerSound*>(pad().getSynthesiser().getSound(i).get()))
-                snd->baseTuningRatioAtomic.store(ratio);
+
+        // Global A4 reference: apply to every pad and global pad, live, and keep
+        // their settings in sync so a pad switch doesn't snap the base back.
+        const float ratio = (float)(newHz / 440.0);
+        auto applyRatio = [ratio](PadAudioEngine& eng)
+        {
+            for (int i = 0; i < eng.getSynthesiser().getNumSounds(); ++i)
+                if (auto* snd = dynamic_cast<LoopingSamplerSound*>(eng.getSynthesiser().getSound(i).get()))
+                    snd->baseTuningRatioAtomic.store(ratio);
+        };
+
+        for (int i = 0; i < PadManager::kMaxPads; ++i)
+        {
+            padManager.padSettings[i].baseTuningHz = newHz;
+            if (padManager.hasEngine (i)) applyRatio (padManager.getEngine (i));
+        }
+        for (int g = 0; g < PadManager::kNumGlobalPads; ++g)
+        {
+            padManager.globalSettings[g].baseTuningHz = newHz;
+            if (padManager.hasGlobalEngine (g)) applyRatio (padManager.getGlobalEngine (g));
+        }
+        seqEngine.setBaseTuningRatio (ratio);
+
         // Save
         if (configManager != nullptr)
             configManager->saveBaseTuningHz(newHz);
@@ -660,6 +680,53 @@ MainComponent::MainComponent()
       sampleCard.onTrimRequested = [this] { performTrimAsync(); };
       sampleCard.onSliceRequested = [this] { sliceSampleAcrossPads(); };
       sampleCard.onSliceResetRequested = [this] { resetSliceAction(); };
+      sampleCard.onKeysPitchSelected = [this] (int offsetCents)
+      {
+          // Re-pitch the sample so the tapped key becomes the new centre.
+          sampleCard.setPitchOffsetFromMidi (sampleCard.getCenterPitchOffset() + offsetCents);
+      };
+      sampleCard.onKeysNoteOn = [this] (int cents, float vel)
+      {
+          if (pad().samples.isEmpty()) return;
+
+          const int root = pad().samples[0]->rootNote;
+          const int wholeSemis = (int) std::floor ((double) cents / 100.0);
+          const int fracCents  = cents - wholeSemis * 100;
+
+          if (fracCents == 0)
+          {
+              pad().getSynthesiser().noteOn (1, root + wholeSemis, vel);
+          }
+          else
+          {
+              // Quarter-tone: override the sound's pitch offset for this note,
+              // trigger at the nearest semitone, then restore on release.
+              const int base = sampleCard.getPitchOffset() + sampleCard.getBasePitchOffset() * 100;
+              for (int i = 0; i < pad().getSynthesiser().getNumSounds(); ++i)
+                  if (auto* s = dynamic_cast<LoopingSamplerSound*> (pad().getSynthesiser().getSound (i).get()))
+                      s->pitchOffsetAtomic.store (base + fracCents);
+              pad().getSynthesiser().noteOn (1, root + wholeSemis, vel);
+          }
+      };
+      sampleCard.onKeysNoteOff = [this] (int cents)
+      {
+          if (pad().samples.isEmpty()) return;
+
+          const int root = pad().samples[0]->rootNote;
+          const int wholeSemis = (int) std::floor ((double) cents / 100.0);
+          const int fracCents  = cents - wholeSemis * 100;
+
+          pad().getSynthesiser().noteOff (1, root + wholeSemis, 0.0f, true);
+
+          if (fracCents != 0)
+          {
+              // Restore the pad's normal pitch offset after quarter-tone release.
+              const int base = sampleCard.getPitchOffset() + sampleCard.getBasePitchOffset() * 100;
+              for (int i = 0; i < pad().getSynthesiser().getNumSounds(); ++i)
+                  if (auto* s = dynamic_cast<LoopingSamplerSound*> (pad().getSynthesiser().getSound (i).get()))
+                      s->pitchOffsetAtomic.store (base);
+          }
+      };
 
       sampleCard.onTransferKitPadToGlobal = [this] (int kitPadIdx, int globalPadIdx)
       {
@@ -2702,7 +2769,18 @@ void MainComponent::updateSamplerSounds()
 
         juce::BigInteger noteRange;
         noteRange.setRange(0, 128, false);
-        noteRange.setBit(sample->rootNote);
+        if (sampleCard.isKeysEnabled())
+        {
+            // Chromatic keyboard mode: answer ±12 semitones around the root note
+            // so the piano keyboard can play the sample pitched up and down.
+            const int lo = juce::jmax (0, sample->rootNote - 12);
+            const int hi = juce::jmin (127, sample->rootNote + 12);
+            noteRange.setRange (lo, hi + 1, true);
+        }
+        else
+        {
+            noteRange.setBit (sample->rootNote);
+        }
 
 
         // midiRootNote = rootNote (no offset baked in).
@@ -3805,6 +3883,8 @@ MainComponent::TrimSettingsSnapshot MainComponent::padSettingsToSnapshot (const 
     snap.valid                    = true;
     snap.pitchCents               = ps.pitchCents;
     snap.basePitchOffset          = ps.basePitchOffset;
+    snap.centerPitchCents         = ps.centerPitchCents;
+    snap.tuneApplied              = ps.tuneApplied;
     snap.baseTuningHz             = ps.baseTuningHz;
     snap.pitchStepCents           = ps.pitchStepCents;
     snap.detectedNoteName         = ps.detectedNoteName;
@@ -4435,6 +4515,9 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
             eng.fxReverbMix.store     (ps.fxReverbMix);
             eng.pan.store             (ps.pan);
             sampleCard.setPan (ps.pan, /*notify=*/false);
+            sampleCard.setKeysEnabled (ps.keysEnabled, /*notify=*/false);
+            if (!pad().samples.isEmpty())
+                sampleCard.setKeyboardCenterNote (pad().samples[0]->rootNote);
         };
 
         if (trimSnapshot.valid)
@@ -4455,6 +4538,8 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
             // Pitch
             sampleCard.setPitchOffset(trimSnapshot.pitchCents);
             sampleCard.setBasePitchOffset(trimSnapshot.basePitchOffset);
+            sampleCard.setCenterPitchOffset(trimSnapshot.centerPitchCents);
+            sampleCard.setTuneAppliedState(trimSnapshot.tuneApplied);
             sampleCard.setDetectedNoteName(trimSnapshot.detectedNoteName, trimSnapshot.detectedFreqHz);
             sampleCard.setBaseTuningHz(trimSnapshot.baseTuningHz);
             sampleCard.setPitchStepCents(trimSnapshot.pitchStepCents);
@@ -5090,6 +5175,17 @@ void MainComponent::fxParamsChanged()
     markKitDirty();
 }
 
+void MainComponent::keysEnabledChanged(bool enabled)
+{
+    // Rebuild the sound so it answers the ±12 semitone range instead of a single
+    // note.  The keyboard's label centre is set on load / tune / reset, so it is
+    // left untouched here (toggling Keys must not drop the tuned note label).
+    updateSamplerSounds();
+
+    captureSampleCardToPadSettings(padManager.selectedPadIndex);
+    markKitDirty();
+}
+
 // computeNormGainFromAudio is defined in PadAudioEngine.h and forwarded
 // via the inline wrapper in MainComponent.h.
 
@@ -5386,6 +5482,8 @@ void MainComponent::performTrimAsync()
     snap.valid                   = true;
     snap.pitchCents              = sampleCard.getPitchOffset();
     snap.basePitchOffset         = sampleCard.getBasePitchOffset();
+    snap.centerPitchCents        = sampleCard.getCenterPitchOffset();
+    snap.tuneApplied             = sampleCard.isTuneApplied();
     snap.baseTuningHz            = sampleCard.getBaseTuningHz();
     snap.pitchStepCents          = sampleCard.getPitchStepCents();
     snap.detectedNoteName        = sampleCard.getDetectedNoteName();
@@ -8643,6 +8741,8 @@ void MainComponent::captureGlobalPadFromSampleCard (int slotIdx)
 
     gs.pitchCents      = sampleCard.getPitchOffset();
     gs.basePitchOffset = sampleCard.getBasePitchOffset();
+    gs.centerPitchCents = sampleCard.getCenterPitchOffset();
+    gs.tuneApplied      = sampleCard.isTuneApplied();
     gs.baseTuningHz    = sampleCard.getBaseTuningHz();
 
     gs.loopEnabled    = sampleCard.isLoopEnabled();
@@ -9029,6 +9129,8 @@ void MainComponent::captureSampleCardToPadSettings(int padIdx)
     // Pitch
     ps.pitchCents      = sampleCard.getPitchOffset();
     ps.basePitchOffset = sampleCard.getBasePitchOffset();
+    ps.centerPitchCents = sampleCard.getCenterPitchOffset();
+    ps.tuneApplied      = sampleCard.isTuneApplied();
     ps.baseTuningHz    = sampleCard.getBaseTuningHz();
     ps.pitchStepCents  = 100; // getGridInterval()-style — use existing SampleCard if needed
 
@@ -9059,6 +9161,7 @@ void MainComponent::captureSampleCardToPadSettings(int padIdx)
     // EQ
     ps.padGain   = sampleCard.getEqGain();
     ps.pan       = sampleCard.getPan();
+    ps.keysEnabled = sampleCard.isKeysEnabled();
     ps.eqEnabled = sampleCard.isEqEnabled();
     ps.eq1Freq   = sampleCard.getEqBandFreq(0); ps.eq1Gain = sampleCard.getEqBandGain(0);
     ps.eq1Q      = sampleCard.getEqBandQ(0);    ps.eq1Mode = engine.eqFilterModes[0];

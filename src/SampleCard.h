@@ -657,11 +657,223 @@ private:
     bool   dragging = false;
 };
 
+//==============================================================================
+// PianoKeyboard — a fixed-position piano keyboard.  C4 always sits on the same
+// key; the visible octave range is moved with < >.  The found/tuned note is
+// highlighted.  Key presses report an ABSOLUTE pitch in cents (MIDI note * 100).
+class PianoKeyboard : public juce::Component
+{
+public:
+    std::function<void (int, float)> onKeyPressed;    // absolute pitch in cents, velocity
+    std::function<void (int)>        onKeyReleased;   // absolute pitch in cents
+
+    static constexpr int kNumKeys = 25;   // 2 octaves + top C (semitone mode)
+
+    void setLowNote (int n) { lowNote = juce::jlimit (0, 127 - kNumKeys + 1, n); releaseAll(); repaint(); }
+    int  getLowNote() const { return lowNote; }
+
+    void setHighlightNote (int n) { highlightNote = n; repaint(); }
+    int  getHighlightNote() const { return highlightNote; }
+
+    // The note currently selected in Pitch mode — drawn in a distinct colour.
+    void setSelectedCents (int c) { selectedCents = c; repaint(); }
+    int  getSelectedCents() const { return selectedCents; }
+
+    void nudgeOctave (int dir) { setLowNote (lowNote + dir * 12); }
+
+    void setQuarterTone (bool q) { quarterTone = q; releaseAll(); repaint(); }
+    bool isQuarterTone() const { return quarterTone; }
+
+    int keyCents (int k) const { return quarterTone ? (lowNote * 100 + k * 50) : (lowNote + k) * 100; }
+    int keyMidi  (int k) const { return (int) std::round (keyCents (k) / 100.0); }
+
+    void mouseDown (const juce::MouseEvent& e) override { press (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { press (e); }
+    void mouseUp   (const juce::MouseEvent&)   override { releaseAll(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (quarterTone) { paintQuarterTone (g); return; }
+
+        const auto b = getLocalBounds().toFloat();
+        const int  numWhite = 2 * 7 + 1;
+        const float whiteW = b.getWidth() / (float) numWhite;
+
+        int wi = 0;
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            const int midi = keyMidi (k);
+            if (isBlack (midi % 12)) continue;
+            juce::Rectangle<float> r (whiteW * wi, 0.0f, whiteW, b.getHeight());
+            const bool hl = (highlightNote >= 0 && midi == highlightNote);
+            const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
+            g.setColour (active[k] ? juce::Colour (0xFF9EC8FF)
+                                   : sel ? juce::Colour (0xFF39D353)
+                                   : hl ? juce::Colour (0xFFFFC24D) : juce::Colour (0xFFF0F0F0));
+            g.fillRect (r);
+            g.setColour (sel ? juce::Colour (0xFF1E7A2E)
+                        : hl ? juce::Colour (0xFFB26A00) : juce::Colour (0xFF777777));
+            g.drawRect (r, 1.0f);
+            ++wi;
+        }
+
+        const float blackH = b.getHeight() * 0.6f;
+        wi = 0;
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            const int midi = keyMidi (k);
+            if (! isBlack (midi % 12)) { ++wi; continue; }
+            // `wi` is the number of white keys already placed (all to the left),
+            // so this black key sits on the boundary at whiteW * wi.
+            const float x = whiteW * wi - whiteW * 0.3f;
+            juce::Rectangle<float> r (x, 0.0f, whiteW * 0.6f, blackH);
+            const bool hl = (highlightNote >= 0 && midi == highlightNote);
+            const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
+            g.setColour (active[k] ? juce::Colour (0xFF3A6FA8)
+                                   : sel ? juce::Colour (0xFF1E9E45)
+                                   : hl ? juce::Colour (0xFFE8940A) : juce::Colour (0xFF1A1A1A));
+            g.fillRect (r);
+            g.setColour (sel ? juce::Colour (0xFF7BF59B)
+                        : hl ? juce::Colour (0xFFFFD98A) : juce::Colour (0xFF000000));
+            g.drawRect (r, 1.0f);
+        }
+
+        g.setFont (juce::Font (11.0f, juce::Font::bold));
+        wi = 0;
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            const int midi = keyMidi (k);
+            if (isBlack (midi % 12)) continue;
+            juce::Rectangle<float> r (whiteW * wi, 0.0f, whiteW, b.getHeight());
+            g.setColour (juce::Colour (0xFF555555));
+            g.drawText (noteName (midi), r.withY (b.getHeight() - 16.0f).withHeight (14.0f), juce::Justification::centred, false);
+            ++wi;
+        }
+    }
+
+private:
+    int  lowNote = 48;        // C3
+    int  highlightNote = -1;  // none
+    int  selectedCents = -1;  // Pitch-mode selection (absolute cents), -1 = none
+    bool quarterTone = false;
+    bool active[kNumKeys] {};
+
+    static bool isBlack (int deg) { return deg == 1 || deg == 3 || deg == 6 || deg == 8 || deg == 10; }
+
+    static juce::String noteName (int midi)
+    {
+        static const char* names[] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+        const int idx = ((midi % 12) + 12) % 12;
+        const int octave = midi / 12 - 1;
+        return juce::String (names[idx]) + juce::String (octave);
+    }
+
+    static int quarterType (int d24)
+    {
+        d24 = (d24 % 24 + 24) % 24;
+        if (d24 == 0 || d24 == 4 || d24 == 8 || d24 == 10 || d24 == 14 || d24 == 18 || d24 == 22) return 0;
+        if (d24 == 2 || d24 == 6 || d24 == 12 || d24 == 16 || d24 == 20) return 1;
+        return 2;
+    }
+
+    void paintQuarterTone (juce::Graphics& g)
+    {
+        const auto b = getLocalBounds().toFloat();
+        const float w = b.getWidth() / (float) kNumKeys;
+
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            juce::Rectangle<float> r (w * k, 0.0f, w, b.getHeight());
+            const int t = quarterType (lowNote * 2 + k);
+            juce::Colour base = (t == 0) ? juce::Colour (0xFFF0F0F0)
+                              : (t == 1) ? juce::Colour (0xFF1A1A1A)
+                                         : juce::Colour (0xFF4A5A7A);
+            const bool hl = (highlightNote >= 0 && keyMidi (k) == highlightNote);
+            const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
+            g.setColour (active[k] ? juce::Colour (0xFF9EC8FF)
+                                   : sel ? juce::Colour (0xFF39D353)
+                                   : hl ? juce::Colour (0xFFFFC24D) : base);
+            g.fillRect (r);
+            g.setColour (sel ? juce::Colour (0xFF1E7A2E)
+                        : hl ? juce::Colour (0xFFB26A00) : juce::Colour (0xFF666666));
+            g.drawRect (r, 1.0f);
+        }
+
+        g.setFont (juce::Font (10.0f, juce::Font::bold));
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            if (quarterType (lowNote * 2 + k) != 0) continue;
+            juce::Rectangle<float> r (w * k, 0.0f, w, b.getHeight());
+            g.setColour (juce::Colour (0xFF555555));
+            g.drawText (noteName (keyMidi (k)), r.withY (b.getHeight() - 15.0f).withHeight (13.0f), juce::Justification::centred, false);
+        }
+    }
+
+    void press (const juce::MouseEvent& e)
+    {
+        const int key = keyAt (e.position.x, e.position.y);
+        if (key < 0 || key >= kNumKeys || active[key]) return;
+        active[key] = true;
+        repaint();
+        if (onKeyPressed) onKeyPressed (keyCents (key), 1.0f);
+    }
+
+    void releaseAll()
+    {
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            if (! active[k]) continue;
+            active[k] = false;
+            if (onKeyReleased) onKeyReleased (keyCents (k));
+        }
+        repaint();
+    }
+
+    int keyAt (int x, int y)
+    {
+        if (quarterTone)
+        {
+            const float w = (float) getWidth() / (float) kNumKeys;
+            const int k = (int)((float) x / w);
+            return (k >= 0 && k < kNumKeys) ? k : -1;
+        }
+
+        const int  numWhite = 2 * 7 + 1;
+        const float whiteW  = (float) getWidth() / (float) numWhite;
+        const float blackH  = (float) getHeight() * 0.6f;
+
+        if (y < (int) blackH)
+        {
+            int wi = 0;
+            for (int k = 0; k < kNumKeys; ++k)
+            {
+                if (isBlack (keyMidi (k) % 12))
+                {
+                    const float bx = whiteW * wi - whiteW * 0.3f;
+                    if ((float) x >= bx && (float) x < bx + whiteW * 0.6f) return k;
+                }
+                else ++wi;
+            }
+        }
+
+        int wi = 0;
+        for (int k = 0; k < kNumKeys; ++k)
+        {
+            if (isBlack (keyMidi (k) % 12)) continue;
+            if ((float) x >= whiteW * wi && (float) x < whiteW * (wi + 1)) return k;
+            ++wi;
+        }
+        return -1;
+    }
+};
+
+
+
+
 
 class SampleCard : public juce::Component
 {
-public:
-    SampleCard(juce::AudioFormatManager& formatManager)
+public:    SampleCard(juce::AudioFormatManager& formatManager)
         : formatManager(formatManager)
     {
         // Top row buttons - font size 14px to match pitch controls
@@ -859,13 +1071,14 @@ juce::TextButton::ConnectedOnRight);
         pitchLabel.setJustificationType(juce::Justification::centred);
         pitchLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF8CBCDC));
         pitchLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
-        pitchLabel.setTooltip("Drag up/down to change pitch (5px = 1 semitone)");
+        pitchLabel.setTooltip("Drag up/down to change pitch (5px = 1 semitone).\nDouble-click to return to the current centre (tuned note, or natural sample).");
         updatePitchDisplay(pitchOffset);
         addAndMakeVisible(pitchLabel);
 
         // Wire drag callbacks — run the same logic as adjustPitchUp/Down
         pitchLabel.getCurrentPitch = [this] { return pitchOffset; };
         pitchLabel.getPitchStep    = [this] { return currentPitchStepCents; };
+        pitchLabel.onPitchReset    = [this] { resetPitchToCenter(); };
         pitchLabel.onPitchDragged  = [this](int newPitch)
         {
             if (newPitch != pitchOffset)
@@ -1274,6 +1487,99 @@ juce::TextButton::ConnectedOnRight);
         };
         addAndMakeVisible(sliceResetButton);
 
+        // Keys toggle — chromatic keyboard mode for the current pad's sample.
+        keysButton.setClickingTogglesState(true);
+        keysButton.setToggleState(false, juce::dontSendNotification);
+        keysButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+        keysButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF7B68EE));
+        keysButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
+        keysButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        keysButton.setTooltip("Chromatic keyboard: play this pad's sample across a 2-octave keyboard");
+        keysButton.onClick = [this]
+        {
+            setKeysEnabled (keysButton.getToggleState(), /*notify=*/true);
+        };
+        addAndMakeVisible(keysButton);
+
+        // Keyboard callbacks: absolute pitch → offset from the sample's note, then
+        // play or re-pitch (MainComponent decides).
+        keyboard.onKeyPressed = [this](int absCents, float vel)
+        {
+            const int offset = absCents - keyboardCenterCents;
+            if (keysPitchMode)
+            {
+                // Select pitch: re-pitch the sample to this key, then sound it at
+                // the root note (the freshly-set pitch offset does the transposing).
+                if (onKeysPitchSelected) onKeysPitchSelected(offset);
+
+                // Remember where we landed: the keyboard centre is now this note,
+                // and it gets the "selection" colour so you can see which note
+                // you are at.
+                keyboardCenterNote  = (int) std::round (absCents / 100.0);
+                keyboardCenterCents = absCents;
+                keyboard.setSelectedCents (absCents);
+                centerPitchOffset   = pitchOffset;   // new centre for pitch-label reset
+
+                if (onKeysNoteOn) onKeysNoteOn(0, vel);
+            }
+            else
+            {
+                if (onKeysNoteOn) onKeysNoteOn(offset, vel);
+            }
+        };
+        keyboard.onKeyReleased = [this](int absCents)
+        {
+            const int offset = absCents - keyboardCenterCents;
+            if (onKeysNoteOff) onKeysNoteOff(offset);
+        };
+        addChildComponent(keyboard);
+
+        // Keys mode controls: Play / Pitch + quarter-tone toggle (shown with the keyboard).
+        auto styleKeysMode = [this](juce::TextButton& b, juce::Colour on)
+        {
+            b.setClickingTogglesState(true);
+            b.setToggleState(false, juce::dontSendNotification);
+            b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+            b.setColour(juce::TextButton::buttonOnColourId, on);
+            b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
+            b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        };
+        styleKeysMode(keysPlayButton,  juce::Colour(0xFF00C060));
+        styleKeysMode(keysPitchButton, juce::Colour(0xFFFFB300));
+        styleKeysMode(keysQuarterButton, juce::Colour(0xFF7B68EE));
+        keysPlayButton.setToggleState(true, juce::dontSendNotification);   // default = play
+        keysPlayButton.setTooltip("Play mode: tapping keys performs the sample");
+        keysPitchButton.setTooltip("Pitch mode: tapping a key re-pitches the sample to that note");
+        keysQuarterButton.setTooltip("Quarter-tone keyboard (24 notes per octave)");
+        keysPlayButton.onClick = [this] {
+            keysPitchMode = false;
+            keysPlayButton.setToggleState(true, juce::dontSendNotification);
+            keysPitchButton.setToggleState(false, juce::dontSendNotification);
+        };
+        keysPitchButton.onClick = [this] {
+            keysPitchMode = true;
+            keysPitchButton.setToggleState(true, juce::dontSendNotification);
+            keysPlayButton.setToggleState(false, juce::dontSendNotification);
+        };
+        keysQuarterButton.onClick = [this] {
+            keysQuarterTone = keysQuarterButton.getToggleState();
+            keyboard.setQuarterTone(keysQuarterTone);
+        };
+
+        // Octave navigation.
+        styleKeysMode(keysOctDownButton, juce::Colour(0xFF4A6A4A));
+        styleKeysMode(keysOctUpButton,   juce::Colour(0xFF4A6A4A));
+        keysOctDownButton.setTooltip("Shift the keyboard down one octave");
+        keysOctUpButton.setTooltip("Shift the keyboard up one octave");
+        keysOctDownButton.onClick = [this] { keyboard.nudgeOctave (-1); };
+        keysOctUpButton.onClick   = [this] { keyboard.nudgeOctave (+1); };
+
+        addChildComponent(keysPlayButton);
+        addChildComponent(keysPitchButton);
+        addChildComponent(keysQuarterButton);
+        addChildComponent(keysOctDownButton);
+        addChildComponent(keysOctUpButton);
+
         // Toast label — overlays footer with brief confirmation/error messages (auto-hides after 2s)
         toastLabel.setJustificationType(juce::Justification::centred);
         toastLabel.setFont(juce::Font(11.0f));
@@ -1317,8 +1623,8 @@ juce::TextButton::ConnectedOnRight);
         tuneButton.setButtonText("Tune");
         tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
         tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
-        tuneButton.setTooltip("Detect fundamental pitch and auto-tune (analyzes Start-End region)");
-        tuneButton.onClick = [this] { startTuneAnalysis(); };
+        tuneButton.setTooltip("Detect fundamental pitch and auto-tune.\nTap again (when tuned) to reset to the natural file sound.");
+        tuneButton.onClick = [this] { startTuneOrReset(); };
         addAndMakeVisible(tuneButton);
 
         // Transient detection toggle — enables/disables the whole transient subsystem
@@ -2118,7 +2424,7 @@ juce::TextButton::ConnectedOnRight);
         const bool seqTabActive = (activeTab == 4);
         // The ADSR tab gives its knobs more room by shrinking the waveform,
         // EQ splits 50/50, the Seq tab hides the waveform entirely.
-        const int nonWaveOverhead = ((activeTab == 1) ? 258 : 206) + editBannerH;
+        const int nonWaveOverhead = ((activeTab == 0 || activeTab == 1) ? 258 : 206) + editBannerH;
 
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
@@ -2129,6 +2435,37 @@ juce::TextButton::ConnectedOnRight);
         // Viewport needs extra height to accommodate scrollbar without squishing content
         auto waveformRect = area.removeFromTop(waveformHeight + (waveformHeight > 0 ? SCROLLBAR_HEIGHT : 0));
         waveformViewport.setBounds(waveformRect);
+
+        // Chromatic keyboard overlay: when Keys mode is on, the piano keyboard
+        // covers the lower part of the waveform area so it can be played.
+        if (keysEnabled)
+        {
+            auto kb = waveformRect;
+            kb = kb.removeFromBottom (juce::jmax (80, (int)(kb.getHeight() * 0.55)));
+
+            // Mode row (Play / Pitch / 1/4 / < / >) above the keyboard.
+            auto modeRow = kb.removeFromTop (24);
+            keysPlayButton.setBounds   (modeRow.removeFromLeft (64).reduced (2, 2));
+            keysPitchButton.setBounds  (modeRow.removeFromLeft (64).reduced (2, 2));
+            modeRow.removeFromLeft (6);
+            keysQuarterButton.setBounds (modeRow.removeFromLeft (44).reduced (2, 2));
+            modeRow.removeFromLeft (6);
+            keysOctUpButton.setBounds   (modeRow.removeFromRight (40).reduced (2, 2));
+            modeRow.removeFromRight (4);
+            keysOctDownButton.setBounds (modeRow.removeFromRight (40).reduced (2, 2));
+
+            keyboard.setBounds (kb.reduced (0, 2));
+            keyboard.toFront (false);
+            keysPlayButton.toFront (false);
+            keysPitchButton.toFront (false);
+            keysQuarterButton.toFront (false);
+            keysOctDownButton.toFront (false);
+            keysOctUpButton.toFront (false);
+        }
+        else
+        {
+            keyboard.setBounds ({});
+        }
 
         // Zoom buttons overlay the waveform box: amplitude +/- on the right,
         // wave-length +/- at the bottom (above the horizontal scrollbar).
@@ -2266,9 +2603,10 @@ juce::TextButton::ConnectedOnRight);
         constexpr int kColGap = 10;
 
         auto pageArea = tabContentArea;
-        auto row = pageArea.removeFromTop (kRowH);
-        // Controls stay on a single row; the extra card height goes to the waveform.
-        auto row2 = juce::Rectangle<int>();
+        auto row  = pageArea.removeFromTop (kRowH);
+        // Second row: page 0 (and the marker/sensitivity page) need more than one
+        // row of controls — buttons overflow here instead of being squeezed off.
+        auto row2 = pageArea.removeFromTop (kRowH);
         juce::Rectangle<int>* curRow = &row;
 
         // Carousel layout: < [page buttons] >
@@ -2278,7 +2616,7 @@ juce::TextButton::ConnectedOnRight);
 
         auto put = [&] (juce::Component& c, int w)
         {
-            if (curRow == &row && row2.getHeight() > 0 && row.getWidth() < w + kColGap)
+            if (curRow == &row && row.getWidth() < w + kColGap)
                 curRow = &row2;
 
             c.setBounds (curRow->removeFromLeft (juce::jmin (w, juce::jmax (0, curRow->getWidth())))
@@ -2302,6 +2640,7 @@ juce::TextButton::ConnectedOnRight);
                 put (trimButton, 110);
                 put (sliceButton, 110);
                 put (sliceResetButton, 110);
+                put (keysButton, 110);
                 put (gridSnapButton, 120);
                 put (gridResolutionButton, 110);
                 break;
@@ -2422,6 +2761,10 @@ juce::TextButton::ConnectedOnRight);
     int getMidiNote() const { return currentMidiNote; }
     int getMidiChannel() const { return currentMidiChannel; }
     int getPitchOffset() const { return pitchOffset; }
+    int getCenterPitchOffset() const { return centerPitchOffset; }
+    void setCenterPitchOffset(int cents) { centerPitchOffset = cents; }
+    bool isTuneApplied() const { return tuneApplied; }
+    void setTuneAppliedState(bool applied) { tuneApplied = applied; }
     float getVolume() const { return (float)volumeKnob.getValue(); }
 
     void setVolume(float volume)
@@ -2802,6 +3145,8 @@ juce::TextButton::ConnectedOnRight);
         // Pitch (no listeners — caller is responsible for propagating to audio engine)
         setPitchOffset     (s.pitchCents);
         setBasePitchOffset (s.basePitchOffset);
+        centerPitchOffset  = s.centerPitchCents;
+        tuneApplied        = s.tuneApplied || (s.detectedNoteName.isNotEmpty() || s.basePitchOffset != 0);
         setBaseTuningHz    (s.baseTuningHz);
         setPitchStepCents  (s.pitchStepCents);
         setDetectedNoteName(s.detectedNoteName, s.detectedFreqHz);
@@ -3015,6 +3360,8 @@ juce::TextButton::ConnectedOnRight);
         detectedNoteName = "";
         detectedFreqHz   = 0.0;
         basePitchOffset  = 0;
+        centerPitchOffset = 0;
+        tuneApplied      = false;
         tuneButton.setButtonText("Tune");
         tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
         tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
@@ -3155,6 +3502,7 @@ juce::TextButton::ConnectedOnRight);
         virtual void mnFreezeEnabledChanged(bool enabled) = 0;
         virtual void chokeGroupChanged(int group) = 0;
         virtual void fxParamsChanged() = 0;
+        virtual void keysEnabledChanged(bool enabled) = 0;
         virtual void pitchStepCentsChanged(int cents) = 0;
         virtual void adsrParamsChanged(bool enabled, float attackMs, float decayMs, float sustain, float releaseMs) = 0;
         virtual void activeTabChanged(int tabIndex) = 0;
@@ -3280,6 +3628,8 @@ juce::TextButton::ConnectedOnRight);
             std::function<void(int newPitch)> onPitchDragged;
             // Called once on mouse-up to persist the final value.
             std::function<void()>             onDragFinished;
+            // Called on double-click: reset pitch (and tune) to the original sample.
+            std::function<void()>             onPitchReset;
             // Provide the current pitch at drag-start.
             std::function<int()>              getCurrentPitch;
             // Provide the current step size in cents (default 100 = 1 semitone).
@@ -3332,11 +3682,11 @@ juce::TextButton::ConnectedOnRight);
                 repaint();
             }
 
-            // Double-click resets pitch to 0 with a brief white flash to confirm.
+            // Double-click resets pitch (and tune) to the original sample with a
+            // brief white flash to confirm.
             void mouseDoubleClick(const juce::MouseEvent&) override
             {
-                if (onPitchDragged) onPitchDragged(0);
-                if (onDragFinished) onDragFinished();
+                if (onPitchReset) onPitchReset();
                 flashActive = true;
                 repaint();
                 juce::Timer::callAfterDelay(150, [safeThis = juce::Component::SafePointer<DraggablePitchLabel>(this)]()
@@ -5011,6 +5361,7 @@ void adjustPitchUp()
     DraggablePitchLabel pitchLabel;
     juce::TextButton pitchUpButton{"Up"};      // Higher pitch = positive cents = shorter duration
     int pitchOffset = 0;  // Pitch offset in CENTS (±4800; 100 cents = 1 semitone)
+    int centerPitchOffset = 0;  // pitchOffset value at the current centre (tune/pitch-pick)
 
     // Pitch step size (cycles: 100, 50, 25, 33 cents)
     int currentPitchStepCents = 100;
@@ -5020,7 +5371,6 @@ void adjustPitchUp()
 
     // Base tuning frequency — default A4 = 440.0 Hz; range 400–480 Hz
     double baseTuningHz     = 440.0;
-    double tuneBaseTuningHz = 440.0; // captured at Tune analysis start (thread param)
 
     // Loop / Freeze / OneShot / Reverse / Grid / Tune buttons
     juce::TextButton loopButton;
@@ -5055,6 +5405,9 @@ void adjustPitchUp()
     double       tuneStartSec     = 0.0;
     double       tuneEndSec       = 0.0;
     int          tuneRootMidiNote = 60;
+    int          tuneOriginalPitchOffset = 0;
+    int          tuneOriginalBasePitchOffset = 0;
+    bool         tuneApplied = false;
     std::unique_ptr<TuneAnalyzerThread> tuneThread;
 
     // Transient detection toggle
@@ -5083,6 +5436,19 @@ void adjustPitchUp()
     juce::TextButton trimButton { "Trim" };
     juce::TextButton sliceButton { "Slice" };
     juce::TextButton sliceResetButton { "Reset" };
+    juce::TextButton keysButton { "Keys" };
+    bool             keysEnabled = false;
+    PianoKeyboard    keyboard;
+    int              keyboardCenterNote = 60;   // note the sample currently sounds at
+    int              keyboardCenterCents = 6000; // same, in absolute cents (quarter-tone aware)
+    // Keys mode: Play = tap keys to perform, Pitch = tap a key to re-pitch the sample.
+    bool             keysPitchMode   = false;   // false = play, true = select pitch
+    bool             keysQuarterTone = false;
+    juce::TextButton keysPlayButton  { "Play" };
+    juce::TextButton keysPitchButton { "Pitch" };
+    juce::TextButton keysQuarterButton { "1/4" };
+    juce::TextButton keysOctDownButton { "<" };
+    juce::TextButton keysOctUpButton   { ">" };
     juce::Label      toastLabel;   // brief status overlay on the footer (2-second auto-hide)
 
     // Freeze state — never persisted, always starts false
@@ -5923,7 +6289,7 @@ void adjustPitchUp()
         };
 
         show ({ &pitchDownButton, &pitchLabel, &pitchUpButton, &pitchStepButton,
-                &tuneButton, &trimButton, &sliceButton, &sliceResetButton,
+                &tuneButton, &trimButton, &sliceButton, &sliceResetButton, &keysButton,
                 &gridSnapButton, &gridResolutionButton },
               controlsPage == 0);
 
@@ -6087,6 +6453,11 @@ public:
 
     // Fired when the user confirms Slice Reset — MainComponent restores the pads.
     std::function<void()> onSliceResetRequested;
+
+    // Chromatic keyboard events (cents offset from the pad's root note).
+    std::function<void (int, float)> onKeysNoteOn;
+    std::function<void (int)>        onKeysNoteOff;
+    std::function<void (int)>        onKeysPitchSelected;   // cents offset to re-pitch to
 
     // Fired when the EQ Reset button is clicked — MainComponent writes pre-computed flat
     // coefficients directly to EqCoeffDoubleBuffer (no computation, no synchronous save).
@@ -6253,7 +6624,7 @@ private:
             &endKnob,   &endKnobLabel,
             &prevEndTransientButton, &nextEndTransientButton,
             &sensDragLabel, &transientCountLabel,
-            &trimButton, &sliceButton, &sliceResetButton})
+            &trimButton, &sliceButton, &sliceResetButton, &keysButton})
             c->setVisible(showCtrl);
 
         // Choke group sits in the tab bar but is only meaningful on the Controls tab.
@@ -6630,6 +7001,41 @@ public:
         fxReverbMixSlider.setValue  (fxReverbMix,     juce::dontSendNotification);
     }
 
+    bool isKeysEnabled() const { return keysEnabled; }
+
+    void setKeysEnabled (bool enabled, bool notify = false)
+    {
+        keysEnabled = enabled;
+        keysButton.setToggleState (enabled, juce::dontSendNotification);
+        keyboard.setVisible (enabled);
+        keysPlayButton.setVisible (enabled);
+        keysPitchButton.setVisible (enabled);
+        keysQuarterButton.setVisible (enabled);
+        keysOctDownButton.setVisible (enabled);
+        keysOctUpButton.setVisible (enabled);
+        if (enabled) keyboard.toFront (false);
+        resized();   // place the keyboard overlay immediately
+        if (notify)
+            listeners.call ([this, enabled](Listener& l) { l.keysEnabledChanged (enabled); });
+    }
+
+    // Set the note the keyboard is centred on: it is highlighted, and the visible
+    // octave window is moved so the note is in view (fixed-position piano layout).
+    void setKeyboardCenterNote (int note)
+    {
+        keyboardCenterNote = note;
+        keyboardCenterCents = note * 100;
+        keyboard.setHighlightNote (note);
+        keyboard.setSelectedCents (-1);   // a fresh tune/load clears the pitch selection
+        const int lo = keyboard.getLowNote();
+        if (note < lo || note >= lo + PianoKeyboard::kNumKeys)
+            keyboard.setLowNote (juce::jlimit (0, 127 - PianoKeyboard::kNumKeys + 1, note - 12));
+    }
+
+    int getKeyboardCenterNote() const { return keyboardCenterNote; }
+
+    void nudgeKeyboardOctave (int dir) { keyboard.nudgeOctave (dir); }
+
 private:
     //==============================================================================
     // One-shot pulse animation (called by OneShotPulseTimer when tail is playing)
@@ -6921,6 +7327,48 @@ private:
     // Auto pitch detection (YIN algorithm on background thread)
 
     // Kick off a background pitch analysis for the current file + marker region.
+    // Tune button toggles: tune once, press again to reset the tune (natural sound).
+    void startTuneOrReset()
+    {
+        if (isTuneRunning.load()) return;
+        if (tuneApplied)
+            resetTune();
+        else
+            startTuneAnalysis();
+    }
+
+    // Double-tap pitch label: return the live pitch to the current centre
+    // (tuned note if tuned, selected note if picked in Keys, else natural).
+    void resetPitchToCenter()
+    {
+        setPitchOffsetFromMidi (centerPitchOffset);
+    }
+
+    // Tune toggle reset: clear the tune correction and go back to the natural
+    // file sound (no pitch, no base offset, no detected note).
+    void resetTune()
+    {
+        const juce::String oldName = detectedNoteName;
+
+        basePitchOffset  = 0;
+        pitchOffset      = 0;
+        centerPitchOffset = 0;
+        tuneApplied      = false;
+        detectedNoteName = "";
+        detectedFreqHz   = 0.0;
+        updatePitchDisplay (0);
+        setKeyboardCenterNote (currentMidiNote);
+
+        tuneButton.setButtonText ("Tune");
+        tuneButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A4A4A));
+        tuneButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+
+        if (oldName.isNotEmpty() && bottomInfoLabel.getText().startsWith (oldName))
+            bottomInfoLabel.setText ("", juce::dontSendNotification);
+
+        listeners.call ([this](Listener& l) { l.pitchOffsetChanged (0); });
+    }
+
     void startTuneAnalysis()
     {
         if (isTuneRunning.load()) return;
@@ -6931,7 +7379,6 @@ private:
         tuneStartSec      = startPointNormalized * originalDuration;
         tuneEndSec        = endPointNormalized   * originalDuration;
         tuneRootMidiNote  = currentMidiNote;
-        tuneBaseTuningHz  = baseTuningHz; // use current global tuning reference
 
         // Visual: "Analyzing..." state
         isTuneRunning.store(true);
@@ -7044,9 +7491,18 @@ private:
             return;
         }
 
-        // Map frequency to nearest MIDI note — use current base tuning reference
-        const double exactNote = 69.0 + 12.0 * std::log2(freqHz / tuneBaseTuningHz);
-        int nearestMidi = (int)std::round(exactNote);
+        // Map frequency to 440-referenced MIDI note.  The global A4 base is applied
+        // at playback via baseTuningRatio (baseHz/440), so the correction here must
+        // NOT also reference baseHz or the tuning shift would be applied twice.
+        const double exactNote = 69.0 + 12.0 * std::log2(freqHz / 440.0);
+
+        // "Calculate from the current pitch": fold the current pitch offset into the
+        // detection, so Tune snaps what you now HEAR (not the raw sample) to the
+        // nearest note.  This lets you pre-pitch a stubborn sample to a better
+        // central point before snapping.
+        const double currentOffsetCents = (double) pitchOffset + (double) basePitchOffset * 100.0;
+        const double effectiveNote = exactNote + currentOffsetCents / 100.0;
+        int nearestMidi = (int)std::round(effectiveNote);
         nearestMidi = juce::jlimit(0, 127, nearestMidi);
 
         // Build note name string
@@ -7056,13 +7512,18 @@ private:
         detectedNoteName = juce::String(noteNames[noteIdx]) + juce::String(octave);
         detectedFreqHz   = freqHz;
 
-        // Store correction as the hidden base offset so "0 st" = this note.
-        // User pitch resets to 0; MainComponent adds basePitchOffset when applying to the engine.
-        const int correction = juce::jlimit(-48, 48, tuneRootMidiNote - nearestMidi);
-        basePitchOffset = correction;
-        pitchOffset     = 0;
-        updatePitchDisplay(0);  // display shows "0 st" = in tune with detected note
-        listeners.call([this](Listener& l) { l.pitchOffsetChanged(0); }); // MainComponent adds base
+        // Snap the sample onto the nearest note WITHOUT touching the pad's MIDI
+        // note: encode the whole shift (raw pitch -> nearest note) into the hidden
+        // base offset + a small visible cents detune.
+        const double shiftSemis = (double) nearestMidi - exactNote;
+        const int    baseSemis  = (int) std::round (shiftSemis);
+        basePitchOffset = juce::jlimit(-48, 48, baseSemis);
+        pitchOffset     = (int) std::round ((shiftSemis - (double) baseSemis) * 100.0);
+        updatePitchDisplay(pitchOffset);
+        tuneApplied = true;
+        centerPitchOffset = pitchOffset;   // the centred pitch offset for this tune
+        setKeyboardCenterNote (nearestMidi);   // highlight the tuned note on the piano
+        listeners.call([this](Listener& l) { l.pitchOffsetChanged(pitchOffset); }); // MainComponent adds base
 
         // Now update bottomInfoLabel with detection result (overrides what updatePitchDisplay left)
         const int freqInt = (int)std::round(freqHz);

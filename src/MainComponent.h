@@ -104,6 +104,8 @@ private:
         // Pitch
         int    pitchCents      = 0;
         int    basePitchOffset = 0;
+        int    centerPitchCents = 0;
+        bool   tuneApplied      = false;
         double baseTuningHz    = 440.0;
         int    pitchStepCents  = 100;
         juce::String detectedNoteName;
@@ -417,6 +419,7 @@ private:
                          float f3, float g3, float q3) override;
     void eqFilterModesChanged(int mode1, int mode2, int mode3) override;
     void fxParamsChanged() override;
+    void keysEnabledChanged(bool enabled) override;
     void normChanged(bool enabled, float targetDb) override;
     void padGainChanged(float gain) override;
     void panChanged(float pan) override;

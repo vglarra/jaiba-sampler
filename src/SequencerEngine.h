@@ -98,6 +98,18 @@ public:
     void setMasterVolume (float volume) { masterVolume.store (juce::jlimit (0.0f, 1.0f, volume)); }
     float getMasterVolume() const { return masterVolume.load(); }
 
+    /** Global A4 base tuning ratio (baseHz / 440).  Applied to every live track
+        sound, and remembered for sounds installed later. */
+    void setBaseTuningRatio (float ratio)
+    {
+        baseTuningRatio = ratio;
+        for (auto& e : trackEngines)
+            if (e != nullptr)
+                for (int i = 0; i < e->getSynthesiser().getNumSounds(); ++i)
+                    if (auto* snd = dynamic_cast<LoopingSamplerSound*> (e->getSynthesiser().getSound (i).get()))
+                        snd->baseTuningRatioAtomic.store (ratio);
+    }
+
     /** PPQ of the currently published pattern (for the metronome's beat maths). */
     int patternPpq() const { return ppqAtomic.load (std::memory_order_relaxed); }
 
@@ -182,6 +194,7 @@ private:
     std::atomic<int>    totalTicksAtomic { 3840 };
     std::atomic<int>    loopCount   { 0 };    // increments each time the pattern wraps (song driver)
     std::atomic<float>  masterVolume { 1.0f };
+    float baseTuningRatio = 1.0f;   // global A4 base ratio (baseHz / 440)
 
     double sampleRate    = 44100.0;
     double playheadPos = 0.0;
@@ -347,7 +360,7 @@ inline void SequencerEngine::setTrackSound (int trackIdx, const SeqSound& sound)
                                              dummy, noteRange,
                                              note, 0.01, 0.1, 10.0);
         snd->fullAudioData = sound.audio;
-        snd->baseTuningRatioAtomic.store (1.0f);
+        snd->baseTuningRatioAtomic.store (baseTuningRatio);
 
         trackRate[(size_t) trackIdx] = sr;
 

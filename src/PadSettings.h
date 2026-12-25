@@ -42,6 +42,8 @@ struct PadSettings
     // Pitch
     int    pitchCents      = 0;      // user-visible offset in cents [-4800, +4800]
     int    basePitchOffset = 0;      // hidden correction from last Tune run (semitones)
+    int    centerPitchCents = 0;     // pitchCents that corresponds to the current centre
+    bool   tuneApplied      = false; // Tune button toggles reset when this is set
     double baseTuningHz    = 440.0;  // A4 reference frequency [400, 480]
     int    pitchStepCents  = 100;    // Up/Down step size: 100/50/25/33
 
@@ -95,6 +97,9 @@ struct PadSettings
 
     // Per-pad stereo balance (-1 left .. +1 right, 0 = centre).
     float pan = 0.0f;
+
+    // Chromatic keyboard mode (play the sample across ±12 semitones).
+    bool keysEnabled = false;
 
     //==========================================================================
     // Start / end markers
@@ -167,6 +172,8 @@ struct PadSettings
 
         pitchCents      = 0;
         basePitchOffset = 0;
+        centerPitchCents = 0;
+        tuneApplied      = false;
         baseTuningHz    = 440.0;
         pitchStepCents  = 100;
         detectedNoteName.clear();
@@ -204,6 +211,7 @@ struct PadSettings
         fxReverbMix     = 0.30f;
 
         pan = 0.0f;
+        keysEnabled = false;
 
         startPointSeconds = 0.0;
         endPointSeconds   = -1.0;
@@ -233,6 +241,8 @@ struct PadSettings
         el.setAttribute ("samplePath",  sampleFilePath);
         el.setAttribute ("pitchCents",  pitchCents);
         el.setAttribute ("basePitch",   basePitchOffset);
+        el.setAttribute ("centerPitch", centerPitchCents);
+        el.setAttribute ("tuneApplied", tuneApplied ? 1 : 0);
         el.setAttribute ("tuningHz",    baseTuningHz);
         el.setAttribute ("pitchStep",   pitchStepCents);
         el.setAttribute ("noteName",    detectedNoteName);
@@ -265,6 +275,7 @@ struct PadSettings
         el.setAttribute ("fxRevMix",     (double)fxReverbMix);
         el.setAttribute ("padGain",     (double)padGain);
         el.setAttribute ("pan",         (double)pan);
+        el.setAttribute ("keysEn",      keysEnabled ? 1 : 0);
         el.setAttribute ("startSec",    startPointSeconds);
         el.setAttribute ("endSec",      endPointSeconds);
         el.setAttribute ("transEn",     transientDetectionEnabled ? 1 : 0);
@@ -302,6 +313,8 @@ struct PadSettings
         sampleFilePath   = el.getStringAttribute ("samplePath",  "");
         pitchCents       = el.getIntAttribute    ("pitchCents",  0);
         basePitchOffset  = el.getIntAttribute    ("basePitch",   0);
+        centerPitchCents = el.getIntAttribute    ("centerPitch", 0);
+        tuneApplied      = el.getIntAttribute    ("tuneApplied", 0) != 0;
         baseTuningHz     = el.getDoubleAttribute ("tuningHz",    440.0);
         pitchStepCents   = el.getIntAttribute    ("pitchStep",   100);
         detectedNoteName = el.getStringAttribute ("noteName",    "");
@@ -334,6 +347,7 @@ struct PadSettings
         fxReverbMix     = (float)el.getDoubleAttribute ("fxRevMix",  0.30);
         padGain  = (float)el.getDoubleAttribute ("padGain", 1.0);
         pan      = (float)el.getDoubleAttribute ("pan",     0.0);
+        keysEnabled = el.getIntAttribute ("keysEn", 0) != 0;
         startPointSeconds = el.getDoubleAttribute ("startSec",   0.0);
         endPointSeconds   = el.getDoubleAttribute ("endSec",    -1.0);
         transientDetectionEnabled = el.getIntAttribute    ("transEn",      1) != 0;
@@ -381,6 +395,8 @@ struct PadSettings
 
         props->setValue(p + "pitchCents",    pitchCents);
         props->setValue(p + "basePitch",     basePitchOffset);
+        props->setValue(p + "centerPitch",   centerPitchCents);
+        props->setValue(p + "tuneApplied",   tuneApplied);
         props->setValue(p + "tuningHz",      baseTuningHz);
         props->setValue(p + "pitchStep",     pitchStepCents);
         props->setValue(p + "noteName",      detectedNoteName);
@@ -418,6 +434,7 @@ struct PadSettings
         props->setValue(p + "eq3m",          eq3Mode);
         props->setValue(p + "padGain",       (double)padGain);
         props->setValue(p + "pan",           (double)pan);
+        props->setValue(p + "keysEn",        keysEnabled);
 
         props->setValue(p + "startSec",      startPointSeconds);
         props->setValue(p + "endSec",        endPointSeconds);
@@ -451,6 +468,8 @@ struct PadSettings
 
         pitchCents      = props->getIntValue   (p + "pitchCents",  0);
         basePitchOffset = props->getIntValue   (p + "basePitch",   0);
+        centerPitchCents = props->getIntValue  (p + "centerPitch", 0);
+        tuneApplied      = props->getBoolValue (p + "tuneApplied", false);
         baseTuningHz    = props->getDoubleValue(p + "tuningHz",    440.0);
         pitchStepCents  = props->getIntValue   (p + "pitchStep",   100);
         detectedNoteName= props->getValue      (p + "noteName",    "");
@@ -488,6 +507,7 @@ struct PadSettings
         eq3Mode   =        props->getIntValue   (p + "eq3m",     2);
         padGain   = (float)props->getDoubleValue(p + "padGain", 1.0);
         pan       = (float)props->getDoubleValue(p + "pan",     0.0);
+        keysEnabled = props->getBoolValue (p + "keysEn", false);
 
         startPointSeconds = props->getDoubleValue(p + "startSec", 0.0);
         endPointSeconds   = props->getDoubleValue(p + "endSec",  -1.0);
