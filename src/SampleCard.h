@@ -594,6 +594,70 @@ private:
 // (included above) so PadAudioEngine can also include it without a circular dep.
 // ===========================================================================
 
+//==============================================================================
+// SensDragLabel — a compact drag label for transient sensitivity (1.5–10×).
+// Drag up/down to adjust; double-click resets to 4.0×.  Mirrors the BPM/swing
+// drag labels instead of a rotary knob.
+class SensDragLabel : public juce::Label
+{
+public:
+    std::function<void (double)> onSensDragged;    // fires on every drag move (light update)
+    std::function<void (double)> onSensReleased;   // fires on release (commit / re-detect)
+
+    void setSens (double s)
+    {
+        sens = s;
+        setText ("Sens " + juce::String (sens, 1) + "x", juce::dontSendNotification);
+    }
+
+    // Draw a visible box + border so the drag target is obvious.
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (juce::Colour (0xFF2A2A2A));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
+        g.setColour (juce::Colour (0xFF8B2500));
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 3.0f, 1.5f);
+        juce::Label::paint (g);
+    }
+
+    void mouseMove (const juce::MouseEvent&) override { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        dragStart = sens;
+        dragStartY = e.getPosition().y;
+        dragging = false;
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const int dy = dragStartY - e.getPosition().y;
+        if (! dragging && std::abs (dy) < 3) return;
+        dragging = true;
+
+        const double step = e.mods.isShiftDown() ? 0.01 : 0.05;
+        double next = juce::jlimit (1.5, 10.0, dragStart + (double) dy * step);
+        setSens (next);
+        if (onSensDragged) onSensDragged (next);   // light: just update the value + label
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        dragging = false;
+        if (onSensReleased) onSensReleased (sens);   // commit: re-detect once
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        setSens (4.0);
+        if (onSensDragged)  onSensDragged (4.0);
+        if (onSensReleased) onSensReleased (4.0);
+    }
+
+private:
+    double sens = 4.0;
+    double dragStart = 4.0;
+    int    dragStartY = 0;
+    bool   dragging = false;
+};
+
+
 class SampleCard : public juce::Component
 {
 public:
@@ -1189,6 +1253,27 @@ juce::TextButton::ConnectedOnRight);
         };
         addAndMakeVisible(trimButton);
 
+        // Slice button — splits the current sample across pads at its transients.
+        sliceButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A6A4A));
+        sliceButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        sliceButton.setTooltip("Slice this sample across pads at its detected transients");
+        sliceButton.onClick = [this] {
+            if (onSliceRequested)
+                onSliceRequested();
+        };
+        addAndMakeVisible(sliceButton);
+
+        // Slice reset — restores the source pad to the full sample and clears the
+        // other sliced pads, so a different pad can become slice 0.
+        sliceResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A4A2A));
+        sliceResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        sliceResetButton.setTooltip("Reset the slice: restore the source pad and clear the other slices");
+        sliceResetButton.onClick = [this] {
+            if (onSliceResetRequested)
+                onSliceResetRequested();
+        };
+        addAndMakeVisible(sliceResetButton);
+
         // Toast label — overlays footer with brief confirmation/error messages (auto-hides after 2s)
         toastLabel.setJustificationType(juce::Justification::centred);
         toastLabel.setFont(juce::Font(11.0f));
@@ -1283,35 +1368,21 @@ juce::TextButton::ConnectedOnRight);
         nextEndTransientButton.onClick = [this] { snapEndToNextTransient(); };
         addAndMakeVisible(nextEndTransientButton);
 
-        // Sensitivity knob — orange accent, controls transient detection threshold
-        sensKnob.setLookAndFeel(&compactKnobLaf);
-        sensKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        sensKnob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        sensKnob.setRange(1.5, 10.0, 0.1);
-        sensKnob.setValue(4.0, juce::dontSendNotification);
-        sensKnob.setTooltip("Transient sensitivity: low=many transients, high=only strong hits");
-        sensKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFF8B2500)); // dark red matching CRA
-        sensKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
-        sensKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFFFFFFF));
-        sensKnob.onValueChange = [this] {
-            transientThreshold = sensKnob.getValue();
-            sensValueLabel.setText(juce::String(transientThreshold, 1) + "x", juce::dontSendNotification);
+        // Sensitivity — drag label (1.5–10×), controls transient detection threshold
+        sensDragLabel.setJustificationType(juce::Justification::centredLeft);
+        sensDragLabel.setFont(juce::Font(11.0f, juce::Font::bold));
+        sensDragLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        sensDragLabel.setTooltip("Transient sensitivity: drag up/down (low=many transients, high=only strong hits). Double-tap = 4.0x");
+        sensDragLabel.setSens(transientThreshold);
+        sensDragLabel.onSensDragged = [this](double v) {
+            transientThreshold = v;   // light: just store the value while dragging
+        };
+        sensDragLabel.onSensReleased = [this](double v) {
+            transientThreshold = v;
             if (currentAudioFile.existsAsFile())
                 detectTransients(currentAudioFile);
         };
-        addAndMakeVisible(sensKnob);
-
-        sensLabel.setText("Sens", juce::dontSendNotification);
-        sensLabel.setJustificationType(juce::Justification::centredRight);
-        sensLabel.setFont(juce::Font(11.0f));
-        sensLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
-        addAndMakeVisible(sensLabel);
-
-        sensValueLabel.setText("4.0x", juce::dontSendNotification);
-        sensValueLabel.setJustificationType(juce::Justification::centredLeft);
-        sensValueLabel.setFont(juce::Font(10.0f));
-        sensValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
-        addAndMakeVisible(sensValueLabel);
+        addAndMakeVisible(sensDragLabel);
 
         transientCountLabel.setText("T: 0", juce::dontSendNotification);
         transientCountLabel.setJustificationType(juce::Justification::centred);
@@ -1777,7 +1848,6 @@ juce::TextButton::ConnectedOnRight);
         volumeKnob.setLookAndFeel(nullptr);
         startKnob.setLookAndFeel(nullptr);
         endKnob.setLookAndFeel(nullptr);
-        sensKnob.setLookAndFeel(nullptr);
         adsrAtkKnob.setLookAndFeel(nullptr);
         adsrDcyKnob.setLookAndFeel(nullptr);
         adsrSusKnob.setLookAndFeel(nullptr);
@@ -2121,6 +2191,8 @@ juce::TextButton::ConnectedOnRight);
                 put (pitchStepButton, 90);
                 put (tuneButton, 110);
                 put (trimButton, 110);
+                put (sliceButton, 110);
+                put (sliceResetButton, 110);
                 put (gridSnapButton, 120);
                 put (gridResolutionButton, 110);
                 break;
@@ -2147,9 +2219,7 @@ juce::TextButton::ConnectedOnRight);
                 put (endKnob, 56);
                 put (prevEndTransientButton, 76);
                 put (nextEndTransientButton, 76);
-                put (sensLabel, 56);
-                put (sensKnob, 64);
-                put (sensValueLabel, 64);
+                put (sensDragLabel, 180);
                 break;
             }
         }
@@ -2314,11 +2384,14 @@ juce::TextButton::ConnectedOnRight);
 
     double getTransientThreshold() const { return transientThreshold; }
 
+    juce::File getCurrentAudioFile() const { return currentAudioFile; }
+    const std::vector<double>& getTransientPositions() const { return transientPositionsSeconds; }
+    double getOriginalDuration() const { return originalDuration; }
+
     void setTransientThreshold(double threshold, bool runDetection = true)
     {
         transientThreshold = juce::jlimit(1.5, 10.0, threshold);
-        sensKnob.setValue(transientThreshold, juce::dontSendNotification);
-        sensValueLabel.setText(juce::String(transientThreshold, 1) + "x", juce::dontSendNotification);
+        sensDragLabel.setSens(transientThreshold);
         if (runDetection && currentAudioFile.existsAsFile())
             detectTransients(currentAudioFile);
     }
@@ -4464,29 +4537,37 @@ void adjustPitchUp()
 
         const int numCh = juce::jmin((int)reader->numChannels, 2);
 
-        juce::AudioBuffer<float> buf(numCh, windowSize);
+        // Read the whole file ONCE.  The old per-window `reader->read` loop issued
+        // thousands of tiny (seek + decode) reads, which is why detection took 10s+.
+        // One full decode + an in-memory scan is far faster.
+        const juce::int64 cap = (juce::int64) 1 << 30;
+        const int totalInt = (int) (totalSamples > cap ? cap : totalSamples);
+        juce::AudioBuffer<float> full (numCh, juce::jmax (1, totalInt));
+        reader->read (&full, 0, totalInt, 0, true, true);
+
+        const float* ch0 = full.getReadPointer (0);
+        const float* ch1 = (numCh > 1) ? full.getReadPointer (1) : ch0;
+
         double prevRMS        = 0.0;
         double lastTransientT = -1.0;
 
-        for (juce::int64 pos = 0; pos + windowSize <= totalSamples; pos += windowSize)
+        for (int pos = 0; pos + windowSize <= totalInt; pos += windowSize)
         {
-            reader->read(&buf, 0, windowSize, pos, true, true);
-
             double sumSq = 0.0;
-            for (int ch = 0; ch < numCh; ++ch)
+            for (int i = 0; i < windowSize; ++i)
             {
-                const float* data = buf.getReadPointer(ch);
-                for (int i = 0; i < windowSize; ++i)
-                    sumSq += (double)data[i] * data[i];
+                const double v0 = (double) ch0[pos + i];
+                const double v1 = (double) ch1[pos + i];
+                sumSq += v0 * v0 + v1 * v1;
             }
-            double rms = std::sqrt(sumSq / (windowSize * numCh));
+            const double rms = std::sqrt (sumSq / (double) (windowSize * numCh));
 
             if (prevRMS > 0.001 && rms > prevRMS * threshold)
             {
-                double t = (double)pos / sr;
+                const double t = (double) pos / sr;
                 if (t - lastTransientT >= minGapSeconds)
                 {
-                    transientPositionsSeconds.push_back(t);
+                    transientPositionsSeconds.push_back (t);
                     lastTransientT = t;
                 }
             }
@@ -4880,16 +4961,16 @@ void adjustPitchUp()
     std::vector<double> transientPositionsSeconds;
     double transientThreshold = 4.0;  // RMS multiplier for detection (1.5–10)
 
-    // Sensitivity knob + labels
-    juce::Slider sensKnob;
-    juce::Label  sensLabel;
-    juce::Label  sensValueLabel;     // numeric threshold display to the right of Sens knob (e.g. "4.0x")
+    // Sensitivity drag label (replaces the rotary knob).
+    SensDragLabel sensDragLabel;
     juce::Label  transientCountLabel;
 
     juce::Rectangle<int> footerBounds;  // set in resized(), drawn in paint() as darker background
 
     // Trim feature
     juce::TextButton trimButton { "Trim" };
+    juce::TextButton sliceButton { "Slice" };
+    juce::TextButton sliceResetButton { "Reset" };
     juce::Label      toastLabel;   // brief status overlay on the footer (2-second auto-hide)
 
     // Freeze state — never persisted, always starts false
@@ -5519,19 +5600,13 @@ void adjustPitchUp()
         }
 
         // Sens knob: dark red fill when enabled; gray when disabled
-        sensKnob.setEnabled(on);
-        sensKnob.setColour(juce::Slider::rotarySliderFillColourId,
-                           on ? juce::Colour(0xFF8B2500) : juce::Colour(0xFF555555));
-        sensKnob.setColour(juce::Slider::thumbColourId,
-                           on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF777777));
+        sensDragLabel.setEnabled(on);
+        sensDragLabel.setColour(juce::Label::textColourId,
+                                on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF555555));
 
         // Count label: white when enabled; gray when disabled
         transientCountLabel.setColour(juce::Label::textColourId,
                                       on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF555555));
-
-        // Sens value label: white when enabled; gray when disabled
-        sensValueLabel.setColour(juce::Label::textColourId,
-                                 on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF555555));
 
         repaint();
     }
@@ -5711,7 +5786,8 @@ void adjustPitchUp()
         };
 
         show ({ &pitchDownButton, &pitchLabel, &pitchUpButton, &pitchStepButton,
-                &tuneButton, &trimButton, &gridSnapButton, &gridResolutionButton },
+                &tuneButton, &trimButton, &sliceButton, &sliceResetButton,
+                &gridSnapButton, &gridResolutionButton },
               controlsPage == 0);
 
         show ({ &freezeButton, &loopButton, &oneShotButton, &reverseButton,
@@ -5721,7 +5797,7 @@ void adjustPitchUp()
         show ({ &detectionToggleButton, &prevTransientButton, &nextTransientButton,
                 &startKnobLabel, &startKnob, &endKnobLabel, &endKnob,
                 &prevEndTransientButton, &nextEndTransientButton,
-                &sensLabel, &sensKnob, &sensValueLabel },
+                &sensDragLabel },
               controlsPage == 2);
     }
 
@@ -5868,6 +5944,12 @@ public:
 
     // Fired when the user confirms Trim — MainComponent performs the actual file write.
     std::function<void()> onTrimRequested;
+
+    // Fired when the user confirms Slice — MainComponent splits the sample across pads.
+    std::function<void()> onSliceRequested;
+
+    // Fired when the user confirms Slice Reset — MainComponent restores the pads.
+    std::function<void()> onSliceResetRequested;
 
     // Fired when the EQ Reset button is clicked — MainComponent writes pre-computed flat
     // coefficients directly to EqCoeffDoubleBuffer (no computation, no synchronous save).
@@ -6032,8 +6114,8 @@ private:
             &startKnob, &startKnobLabel,
             &endKnob,   &endKnobLabel,
             &prevEndTransientButton, &nextEndTransientButton,
-            &sensKnob, &sensLabel, &sensValueLabel, &transientCountLabel,
-            &trimButton})
+            &sensDragLabel, &transientCountLabel,
+            &trimButton, &sliceButton, &sliceResetButton})
             c->setVisible(showCtrl);
 
         // Choke group sits in the tab bar but is only meaningful on the Controls tab.

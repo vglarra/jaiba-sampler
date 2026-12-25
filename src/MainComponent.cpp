@@ -658,6 +658,8 @@ MainComponent::MainComponent()
           return 1;
       };
       sampleCard.onTrimRequested = [this] { performTrimAsync(); };
+      sampleCard.onSliceRequested = [this] { sliceSampleAcrossPads(); };
+      sampleCard.onSliceResetRequested = [this] { resetSliceAction(); };
 
       sampleCard.onTransferKitPadToGlobal = [this] (int kitPadIdx, int globalPadIdx)
       {
@@ -1927,6 +1929,14 @@ void MainComponent::loadAudioSettings()
 //==============================================================================
 void MainComponent::loadSampleFile(const juce::File& file)
 {
+    // Auto-clear the slice state when a different sample is loaded.
+    if (sliceSourcePad >= 0 && file != sliceSourceFile)
+    {
+        sliceSourcePad  = -1;
+        sliceCount      = 0;
+        sliceSourceFile = juce::File{};
+    }
+
     // For single-sample mode, clear existing samples before loading new one
     // This ensures only one sample is active at a time (consistent with Prev/Next navigation)
     {
@@ -4188,6 +4198,14 @@ void MainComponent::navigateToFile(int index)
 
 void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, bool resetZoom, bool deferTransients, TrimSettingsSnapshot trimSnapshot)
 {
+    // Auto-clear the slice state when a different sample is loaded.
+    if (sliceSourcePad >= 0 && file != sliceSourceFile)
+    {
+        sliceSourcePad  = -1;
+        sliceCount      = 0;
+        sliceSourceFile = juce::File{};
+    }
+
     // ── Background thread: read audio data ────────────────────────────────────────
     const juce::int64 tBgStart = (juce::int64)juce::Time::getMillisecondCounter();
 
@@ -5556,6 +5574,143 @@ void MainComponent::performTrimAsync()
                 });
             }),
         /*deleteWhenDismissed=*/true);
+}
+
+//==============================================================================
+// Sample slicing — split the current pad's sample across pads at its transients.
+
+void MainComponent::sliceSampleAcrossPads ()
+{
+    const juce::File file = sampleCard.getCurrentAudioFile();
+    if (! file.existsAsFile())
+    {
+        sampleCard.showTrimToast ("No sample loaded to slice", true);
+        return;
+    }
+
+    // Once sliced, the slice origin is locked until Reset — slicing from a different
+    // pad would silently re-map slice 0, so ask the user to reset first.
+    const int selected = padManager.selectedPadIndex;
+    if (sliceSourcePad >= 0 && selected != sliceSourcePad)
+    {
+        sampleCard.showTrimToast ("Reset the slice first to use this pad as slice 0", true);
+        return;
+    }
+
+    const double duration = sampleCard.getOriginalDuration();
+    if (duration <= 0.0)
+    {
+        sampleCard.showTrimToast ("Sample has no duration", true);
+        return;
+    }
+
+    // Sync the current pad's settings before reading its sample path.
+    captureSampleCardToPadSettings (selected);
+    const auto& src = padManager.padSettings[selected];
+
+    // Slice boundaries: detected transients (skipping the leading 0 and the tail).
+    std::vector<double> bounds { 0.0 };
+    for (double t : sampleCard.getTransientPositions())
+        if (t > 0.01 && t < duration - 0.01)
+            bounds.push_back (t);
+    bounds.push_back (duration);
+
+    constexpr int kMaxSlices = PadManager::kMaxPads;
+
+    // Fewer than two usable slices → even-split into 16.
+    if ((int) bounds.size() - 1 < 2)
+    {
+        bounds.clear();
+        for (int i = 0; i <= kMaxSlices; ++i)
+            bounds.push_back ((double) i / (double) kMaxSlices * duration);
+    }
+
+    // Cap to at most 16 slices: keep the first 15 transients + the sample end.
+    if ((int) bounds.size() - 1 > kMaxSlices)
+    {
+        bounds.resize ((size_t) kMaxSlices + 1);
+        bounds.back() = duration;
+    }
+
+    const int numSlices = (int) bounds.size() - 1;
+
+    for (int s = 0; s < numSlices; ++s)
+    {
+        const int padIdx = (selected + s) % kMaxSlices;
+        auto& ps = padManager.padSettings[padIdx];
+
+        ps.sampleFilePath    = src.sampleFilePath;
+        ps.startPointSeconds = bounds[(size_t) s];
+        ps.endPointSeconds   = bounds[(size_t) s + 1];
+        ps.loopEnabled       = false;
+        ps.oneShotEnabled    = false;   // gated: plays while held, releases on note-off
+
+        preloadPadEngineAsync (padIdx, file, ps);
+    }
+
+    sliceSourcePad  = selected;
+    sliceCount      = numSlices;
+    sliceSourceFile = file;
+
+    markKitDirty();
+    sampleCard.showTrimToast ("Sliced into " + juce::String (numSlices) + " pads", false);
+}
+
+void MainComponent::resetSliceAction ()
+{
+    if (sliceSourcePad < 0)
+    {
+        sampleCard.showTrimToast ("No slice to reset", true);
+        return;
+    }
+
+    const int count = sliceCount;
+    const int start = sliceSourcePad;
+
+    // Restore slice 0 (the source pad) to the full sample.
+    {
+        auto& ps = padManager.padSettings[start];
+        ps.startPointSeconds = 0.0;
+        ps.endPointSeconds   = sampleCard.getOriginalDuration();
+        if (ps.sampleFilePath.isNotEmpty())
+            preloadPadEngineAsync (start, juce::File (ps.sampleFilePath), ps);
+    }
+
+    // Clear the remaining sliced pads.
+    for (int s = 1; s < count; ++s)
+    {
+        const int padIdx = (start + s) % PadManager::kMaxPads;
+        auto& ps = padManager.padSettings[padIdx];
+        ps.sampleFilePath    = juce::String();
+        ps.startPointSeconds = 0.0;
+        ps.endPointSeconds   = 0.0;
+        ps.loopEnabled       = false;
+        ps.oneShotEnabled    = false;
+
+        if (padManager.hasEngine (padIdx))
+        {
+            auto& engine = padManager.getEngine (padIdx);
+            engine.muteOutput.store (true);
+            engine.clearActiveSoundFlags();
+            engine.forceStopAllVoices();
+            engine.clearSoundsAndVoices();
+            engine.allNotesOff (0, false);
+            {
+                juce::ScopedLock lock (engine.sampleLock);
+                engine.samples.clear();
+                engine.selectedSampleIndex = 0;
+            }
+            engine.clearPeakCache();
+            engine.muteOutput.store (false);
+        }
+    }
+
+    sliceSourcePad  = -1;
+    sliceCount      = 0;
+    sliceSourceFile = juce::File{};
+
+    markKitDirty();
+    sampleCard.showTrimToast ("Slice reset", false);
 }
 
 //==============================================================================

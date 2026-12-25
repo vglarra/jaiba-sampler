@@ -204,6 +204,10 @@ private:
     // Validates, shows confirmation dialog, writes on background thread, then loads.
     void performTrimAsync();
 
+    // Slice — splits the current pad's sample across pads at its transients.
+    void sliceSampleAcrossPads();
+    void resetSliceAction();
+
     //==============================================================================
     // Normalize — delegates to pad().computeNormGainFromAudio()
     float computeNormGainFromAudio(float targetDb) const
@@ -1008,6 +1012,11 @@ private:
     // Slot launcher state: layered = several slots play at once; single = one groove.
     bool   layeredMode = false;
     std::array<bool, GjmManager::kNumSlots> slotPlaying {};
+
+    // Slice state: the pad that was slice 0 and how many pads were sliced.
+    int sliceSourcePad = -1;
+    int sliceCount     = 0;
+    juce::File sliceSourceFile;   // auto-clears the slice when a different sample loads
 
     // Song mode driver state.
     int    songIndex       = -1;
