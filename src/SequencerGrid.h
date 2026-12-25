@@ -97,15 +97,6 @@ public:
     // Fired whenever the pattern is edited (MainComponent marks the kit dirty).
     std::function<void()> onEdited;
 
-    // Maximise / restore the sample card (full-window sequencer view).
-    std::function<void (bool)> onMaximizeToggled;
-
-    void setMaximized (bool on)
-    {
-        maxButton.setToggleState (on, juce::dontSendNotification);
-        maxButton.setButtonText (on ? "Restore" : "Max");
-    }
-
     // Metronome — mirrors the Rec tab's controls.  BPM is supplied by the owner
     // (the bank/global tempo), so this panel never invents one.
     std::function<void (bool)>  onMetronomeToggled;
@@ -163,6 +154,9 @@ public:
     void setSwing (float swing);
     /** Count-in bars from the pattern. */
     void setCountIn (int bars);
+    /** Blink the count-in button while the metronome is counting in, showing the
+        remaining beats as a countdown (4,3,2,1). */
+    void setCountInActive (bool active, int totalBeats = 0, double beatMs = 0.0);
     /** Which tempo source this bank follows, and the names to offer. */
     void setTempoInfo (const TempoInfo& info);
     /** Transport state from the pool: enables/disables Play/Stop and the playhead. */
@@ -807,10 +801,15 @@ private:
 
             const float step = e.mods.isShiftDown() ? 0.001f : 0.005f;
             float next = juce::jlimit (0.5f, 0.75f, dragStart + (float) dy * step);
+            setSwing (next);                       // update the label live while dragging
             if (onSwingDragged) onSwingDragged (next);
         }
         void mouseUp (const juce::MouseEvent&) override { dragging = false; }
-        void mouseDoubleClick (const juce::MouseEvent&) override { if (onSwingReset) onSwingReset(); }
+        void mouseDoubleClick (const juce::MouseEvent&) override
+        {
+            setSwing (0.5f);                       // show the reset immediately
+            if (onSwingReset) onSwingReset();
+        }
 
     private:
         float swing      = 0.5f;
@@ -843,7 +842,6 @@ private:
     juce::TextButton eraseButton { "Erase" };
     juce::TextButton clearButton { "Reset" };
     juce::TextButton fromPadsButton { "From Pads" };
-    juce::TextButton maxButton   { "Max" };
 
     // Grid zoom — widen/narrow each step.  Double-click the readout to reset to 1x.
     class ZoomLabel : public juce::Label
@@ -985,6 +983,11 @@ private:
 
     bool blockView = false;   // true = show the block (arrangement) view
     int  countInBars = 0;     // the count-in button's cycle state
+    bool countInActive  = false;   // blinking while the count-in runs
+    bool countInBlinkOn = false;   // blink phase
+    int  countInTotalBeats = 0;
+    double countInBeatMs = 0.0;
+    int64_t countInStartMs = 0;
     int rowH = kRowHDefault;   // computed in resized() from the space available
 
     void timerCallback() override;
@@ -1042,18 +1045,6 @@ inline SeqControlPanel::SeqControlPanel()
 
     for (auto* b : { &playButton, &stopButton, &recButton })
         addAndMakeVisible (*b);
-
-    // Maximise toggle: expands the sample card to the whole window.
-    styleBtn (maxButton, juce::Colour (0xFF2E7BD6));
-    maxButton.setClickingTogglesState (true);
-    maxButton.setTooltip ("Maximise / restore the sequencer view");
-    maxButton.onClick = [this]
-    {
-        const bool on = maxButton.getToggleState();
-        maxButton.setButtonText (on ? "Restore" : "Max");
-        if (onMaximizeToggled) onMaximizeToggled (on);
-    };
-    addAndMakeVisible (maxButton);
 
     // ---- Grid zoom ----
     styleBtn (zoomOutButton, juce::Colour (0xFF3A6A9A));
@@ -1480,6 +1471,30 @@ inline void SeqControlPanel::setCountIn (int bars)
     countInButton.setButtonText ("Cnt " + juce::String (countInBars));
 }
 
+inline void SeqControlPanel::setCountInActive (bool active, int totalBeats, double beatMs)
+{
+    countInActive     = active;
+    countInBlinkOn    = false;
+    countInTotalBeats = totalBeats;
+    countInBeatMs     = beatMs;
+    countInStartMs    = juce::Time::currentTimeMillis();
+
+    if (active)
+    {
+        startTimerHz (30);   // smooth countdown + blink
+    }
+    else
+    {
+        setCountIn (countInBars);   // restore "Cnt N" text
+        countInButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+        countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF444444));
+        bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        countInButton.repaint();
+        bpmLabel.repaint();
+        stopTimer();   // the playhead timer is re-armed by setTransportState() when playing
+    }
+}
+
 inline void SeqControlPanel::setTempoInfo (const TempoInfo& info)
 {
     tempoCombo.clear (juce::dontSendNotification);
@@ -1642,6 +1657,36 @@ inline void SeqControlPanel::setSeqOptions (bool syncClick, float seqVolume)
 
 inline void SeqControlPanel::timerCallback()
 {
+    if (countInActive)
+    {
+        countInBlinkOn = ! countInBlinkOn;
+        if (countInBlinkOn)
+        {
+            // White flash with a black countdown number.
+            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFFFFFFFF));
+            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFF000000));
+            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFFFFFFF));
+        }
+        else
+        {
+            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF444444));
+            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFFFFFFF));
+            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        }
+
+        // Countdown: show the remaining beats (4,3,2,1).
+        if (countInBeatMs > 0.0 && countInTotalBeats > 0)
+        {
+            const int64_t elapsed = juce::Time::currentTimeMillis() - countInStartMs;
+            const int   gone    = (int) ((double) elapsed / countInBeatMs);
+            const int   remain  = juce::jmax (1, countInTotalBeats - gone);
+            countInButton.setButtonText (juce::String (remain));
+        }
+
+        countInButton.repaint();
+        bpmLabel.repaint();
+    }
+
     if (getPlayheadTicks)
         gridCanvas.setPlayheadTicks (getPlayheadTicks());
 
@@ -1782,7 +1827,6 @@ inline void SeqControlPanel::resized()
         seqVolumeSlider.setBounds (bar.removeFromLeft (150).reduced (0, 6));
         bar.removeFromLeft (8);
         sigBox.setBounds (bar.removeFromLeft (66).reduced (1, 0));
-        maxButton.setBounds (bar.removeFromRight (68).reduced (1));
         bar.removeFromRight (4);
         fromPadsButton.setBounds (bar.removeFromRight (84).reduced (1));
         bar.removeFromRight (4);

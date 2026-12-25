@@ -1361,10 +1361,6 @@ juce::TextButton::ConnectedOnRight);
         tabNextButton.onClick = [this] { changeControlsPage(+1); };
 
         seqContent = std::make_unique<SeqControlPanel>();
-        seqContent->onMaximizeToggled = [this] (bool on)
-        {
-            if (onMaximizeRequested) onMaximizeRequested (on);
-        };
         seqContent->onEdited = [this] { if (onSequenceEdited) onSequenceEdited(); };
         // Metro controls on the Seq tab drive the same listeners the Rec tab uses,
         // so both tabs control one metronome (kept in sync by MainComponent).
@@ -2026,6 +2022,9 @@ juce::TextButton::ConnectedOnRight);
             eqTabButton.setBounds      (tabBar.removeFromLeft(68).reduced(1, 3));
             recTabButton.setBounds     (tabBar.removeFromLeft(68).reduced(1, 3));
             seqTabButton.setBounds     (tabBar.removeFromLeft(68).reduced(1, 3));
+            // Choke group — always visible at the far right of the tab bar.
+            chokeButton.setBounds(tabBar.removeFromRight(64).reduced(1, 3));
+
             // ADSR and EQ on/off buttons share the same right-aligned slot (44px).
             // Only one is ever visible at a time — updateTabVisibility() enforces this.
             auto rightToggleSlot = tabBar.withLeft(tabBar.getRight() - 44);
@@ -2134,7 +2133,6 @@ juce::TextButton::ConnectedOnRight);
                 put (reverseButton, 130);
                 put (bounceButton, 130);
                 put (mnFreezeButton, 150);
-                put (chokeButton, 130);
                 break;
             }
             default:  // MARKERS / SENSITIVITY
@@ -5861,15 +5859,6 @@ public:
     // Hook this in MainComponent to save zoom state to disk.
     std::function<void(double zoomLevel, float normalizedScroll)> onZoomStateChanged;
 
-    // Fired when the Seq tab asks for the full-window (maximised) view.
-    std::function<void (bool)> onMaximizeRequested;
-
-    void setSeqMaximized (bool on)
-    {
-        if (seqContent != nullptr)
-            seqContent->setMaximized (on);
-    }
-
     // Wired by MainComponent to return the current playback position normalized [0,1]
     // over the full sample, or -1 if no voice is active.  Read 60 times per second.
     std::function<double()> getPlayheadPosition;
@@ -5940,6 +5929,12 @@ public:
     {
         if (seqContent != nullptr)
             seqContent->setCountIn (bars);
+    }
+
+    void setSeqCountInActive (bool active, int totalBeats = 0, double beatMs = 0.0)
+    {
+        if (seqContent != nullptr)
+            seqContent->setCountInActive (active, totalBeats, beatMs);
     }
 
     // ---- Sequencer transport (playback pool lives in MainComponent) ----
@@ -6040,6 +6035,9 @@ private:
             &sensKnob, &sensLabel, &sensValueLabel, &transientCountLabel,
             &trimButton})
             c->setVisible(showCtrl);
+
+        // Choke group sits in the tab bar but is only meaningful on the Controls tab.
+        chokeButton.setVisible(showCtrl);
 
         // ADSR tab content (knobs only — Env toggle lives in the tab bar)
         const bool showAdsr = (activeTab == 1);

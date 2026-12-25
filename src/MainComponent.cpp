@@ -628,13 +628,11 @@ MainComponent::MainComponent()
       sampleCard.getPrevButton().addListener(this);
       sampleCard.getNextButton().addListener(this);
 
-      // Seq tab "Max" toggle → full-window card.
-    sampleCard.onMaximizeRequested = [this] (bool on)
-    {
-        seqMaximized = on;
-        sampleCard.setSeqMaximized (on);
-        resized();
-    };
+    // Global "Max / Restore" button (top bar) → full-window card, usable from any tab.
+    maximizeButton.setButtonText ("Max");
+    maximizeButton.setTooltip ("Maximise / restore the sample card (works on every tab)");
+    maximizeButton.onClick = [this] { toggleCardMaximized(); };
+    addAndMakeVisible (maximizeButton);
 
     // Add listener for MIDI note changes
       sampleCard.addListener(this);
@@ -1260,6 +1258,8 @@ void MainComponent::releaseResources()
 //==============================================================================
 void MainComponent::paint(juce::Graphics& g)
 {
+    // The whole background (including the maximised top strip) uses the current
+    // theme's background colour.
     g.fillAll(Theme::background());
 
     // Line above footer (footer is 50px from bottom)
@@ -1286,7 +1286,7 @@ void MainComponent::paintOverChildren(juce::Graphics& g)
     // While the Seq view is maximised the card covers the whole window, so the
     // top-bar kit/session name bezel would linger as a stray outline over the
     // sequencer.  Skip it in that state.
-    if (seqMaximized)
+    if (cardMaximized)
         return;
 
     // Draw decorative kit-name panel border after children have painted.
@@ -1343,13 +1343,50 @@ void MainComponent::resized()
     const int fixedRowsH   = fixedRowsFor (padRowH);
     const int dynamicCardH = juce::jmax (kCardMinH, getHeight() - fixedRowsH);
 
-    // Seq "Max" button: the sample card covers the whole window.
-    if (seqMaximized)
+    // Global "Max" button: the sample card fills the window below a compact top
+    // strip that holds the minimised top-bar controls + MIDI light + Restore.
+    if (cardMaximized)
     {
+        constexpr int kMaxStripH = 44;
+        auto strip = getLocalBounds().removeFromTop (kMaxStripH);
+
         sampleCard.setExpandedView (true);
         sampleCard.toFront (false);
-        sampleCard.setBounds (getLocalBounds());
+        sampleCard.setBounds (getLocalBounds().withTrimmedTop (kMaxStripH));
         fftVisualizer.setBounds (sampleCard.getBounds());
+
+        auto bar = strip.reduced (8, 0);
+        constexpr int ctrlH = 24;
+
+        // Right-aligned: MIDI light, then Restore.
+        midiActivityLight.setBounds (bar.removeFromRight (28).withSizeKeepingCentre (28, 28));
+        bar.removeFromRight (8);
+        maximizeButton.setBounds (bar.removeFromRight (74).withSizeKeepingCentre (70, 30));
+        bar.removeFromRight (12);
+
+        // Minimised top-bar controls, right-to-left (same order as the top bar).
+        testToneButton.setBounds (bar.removeFromRight (68).withSizeKeepingCentre (64, ctrlH));
+        bar.removeFromRight (5);
+        vizToggleButton.setBounds (bar.removeFromRight (56).withSizeKeepingCentre (52, ctrlH));
+        bar.removeFromRight (5);
+        masterVolValueLabel.setBounds (bar.removeFromRight (30).withSizeKeepingCentre (28, ctrlH));
+        bar.removeFromRight (3);
+        masterVolumeKnob.setBounds (bar.removeFromRight (38).withSizeKeepingCentre (38, 38));
+        bar.removeFromRight (3);
+        masterVolumeLabel.setBounds (bar.removeFromRight (46).withSizeKeepingCentre (44, ctrlH));
+        bar.removeFromRight (5);
+        baseTuningLabel.setBounds (bar.removeFromRight (66).withSizeKeepingCentre (62, ctrlH));
+        bar.removeFromRight (5);
+        resetButton.setBounds (bar.removeFromRight (52).withSizeKeepingCentre (48, ctrlH));
+        bar.removeFromRight (5);
+
+        // Menu button on the left.
+        menuButton.setBounds (bar.removeFromLeft (60).withSizeKeepingCentre (56, ctrlH));
+
+        midiActivityLight.toFront (false);
+        maximizeButton.toFront (false);
+
+        repaint();   // keep the strip a solid grey across the whole width
         isResizing = false;
         return;
     }
@@ -1435,8 +1472,11 @@ void MainComponent::resized()
         kitArea.removeFromLeft (2);
         kitNextButton.setBounds  (kitArea.removeFromLeft (kNavBtnW).withSizeKeepingCentre (kNavBtnW, ctrlH));
 
+        // Global Max / Restore button — far right of the bank/session row.
+        maximizeButton.setBounds (kitArea.removeFromRight (70).withSizeKeepingCentre (66, ctrlH));
+        kitArea.removeFromRight (10);
+
         // GJM status label — fills whatever space remains to the right of kit controls
-        kitArea.removeFromLeft (10);
         if (kitArea.getWidth() > 30)
             gjmStatusLabel.setBounds (kitArea.withSizeKeepingCentre (
                 juce::jmin (220, kitArea.getWidth()), ctrlH));
@@ -3332,6 +3372,14 @@ void MainComponent::saveGjmToFile (const juce::File& file)
     {
         sampleCard.showTrimToast ("Failed to save session", true);
     }
+}
+
+void MainComponent::toggleCardMaximized ()
+{
+    cardMaximized = ! cardMaximized;
+    maximizeButton.setButtonText (cardMaximized ? "Restore" : "Max");
+    resized();
+    repaint();   // repaint the whole strip, not just the moved controls' dirty rects
 }
 
 void MainComponent::switchGjmBank (int bankIdx)
@@ -6019,7 +6067,11 @@ void MainComponent::applySeqMode()
 
             const double bpm       = juce::jlimit (20.0, 300.0, seqPattern.bpm);
             const double beatsPerBar = (double) seqPattern.sigNum * 4.0 / (double) juce::jmax (1, seqPattern.sigDen);
-            const int    delayMs   = (int) std::llround ((double) countIn * beatsPerBar * 60.0 / bpm * 1000.0);
+            const int    totalBeats = countIn * (int) beatsPerBar;
+            const double beatMs     = 60000.0 / bpm;
+            const int    delayMs    = (int) std::llround ((double) totalBeats * beatMs);
+
+            sampleCard.setSeqCountInActive (true, totalBeats, beatMs);
 
             juce::Timer::callAfterDelay (delayMs, [this]()
             {
@@ -6041,6 +6093,7 @@ void MainComponent::applySeqMode()
 
 void MainComponent::beginSequencerRecording()
 {
+    sampleCard.setSeqCountInActive (false);   // stop the count-in blink
     captureTimer.startTimerHz (30);
 
     if (! seqEngine.isPlaying())

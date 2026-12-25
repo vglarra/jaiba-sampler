@@ -999,7 +999,11 @@ private:
     // Horizontal waveform zoom that survives pad switches (global editing
     // preference, not per-pad). Initialised from the saved settings.
     double globalZoomLevel = 1.0;
-    bool   seqMaximized = false;   // Seq tab: sample card fills the window
+    bool   cardMaximized = false;   // sample card fills the whole window (any tab)
+
+    // Global maximise toggle, docked in the bank/session row.
+    juce::TextButton maximizeButton { "Max" };
+    void toggleCardMaximized ();
 
     // Slot launcher state: layered = several slots play at once; single = one groove.
     bool   layeredMode = false;
