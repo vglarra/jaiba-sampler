@@ -35,6 +35,18 @@ A standalone MIDI-triggered audio sampler built with JUCE.
 - Losing the knob hub does not panic the sensor notes; losing a sensor board
   still panics the drums so a held note cannot stick.
 
+## Audio latency on Linux
+
+- Host audio state, measured latency, and open code-level decisions:
+  [`docs/AUDIO_LATENCY_HANDOFF.md`](docs/AUDIO_LATENCY_HANDOFF.md).
+- On the current audio workstation, launch through `~/JaibaSampler/run-sampler.sh`
+  (Release binary; suspends PulseAudio only while the sampler runs).
+- The sampler uses ALSA device `Delta 1010LT direct` (custom `pcm.delta` in
+  `~/.asoundrc`), 48 kHz, currently 96 samples ≈ 2.0 ms period.
+  `128` is the validated baseline; `64` still needs testing with Release.
+- Do not select the PulseAudio device for the sampler, and do not hardcode ALSA
+  card indices.
+
 ## Building
 
 This project uses JUCE as a git submodule, so clone with `--recursive`

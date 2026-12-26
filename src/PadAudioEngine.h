@@ -45,25 +45,38 @@ public:
     {
         struct Coeffs { double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0; };
 
-        Coeffs buf[2][3] {};
-        std::atomic<bool> updated { false };
-        int front = 0;   // audio-thread owned
+        Coeffs buf[3][3] {};
+        // Lock-free triple buffer.  Low 2 bits = shared buffer index, bit 2 = fresh.
+        // The UI thread owns writeIndex and the audio thread owns readIndex; state
+        // swaps them atomically so neither thread ever touches a buffer in use by
+        // the other.
+        std::atomic<juce::uint32> state { 2 };
+        int writeIndex = 1;   // UI thread only
+        int readIndex  = 0;   // audio thread only
+
+        static constexpr juce::uint32 kIndexMask = 3u;
+        static constexpr juce::uint32 kFreshBit  = 4u;
 
         void writeFromUI(const Coeffs newCoeffs[3]) noexcept
         {
-            const int back = 1 - front;
-            for (int i = 0; i < 3; ++i) buf[back][i] = newCoeffs[i];
-            updated.store(true, std::memory_order_release);
+            for (int i = 0; i < 3; ++i)
+                buf[writeIndex][i] = newCoeffs[i];
+
+            const juce::uint32 old = state.exchange ((juce::uint32) writeIndex | kFreshBit,
+                                                     std::memory_order_acq_rel);
+            writeIndex = (int) (old & kIndexMask);
         }
 
         const Coeffs* swapIfUpdated() noexcept
         {
-            if (updated.load(std::memory_order_acquire))
+            const juce::uint32 s = state.load (std::memory_order_acquire);
+            if ((s & kFreshBit) != 0)
             {
-                front = 1 - front;
-                updated.store(false, std::memory_order_relaxed);
+                const juce::uint32 old = state.exchange ((juce::uint32) readIndex,
+                                                        std::memory_order_acq_rel);
+                readIndex = (int) (old & kIndexMask);
             }
-            return buf[front];
+            return buf[readIndex];
         }
 
         EqCoeffDoubleBuffer() = default;
@@ -123,10 +136,16 @@ public:
     //==========================================================================
     // AudioAppComponent delegation
 
-    void prepareToPlay(int /*samplesPerBlockExpected*/, double sampleRate)
+    void prepareToPlay(int samplesPerBlockExpected, double sampleRate)
     {
         sampler.setCurrentPlaybackSampleRate(sampleRate);
         currentSampleRate = sampleRate;
+
+        // Pre-size the per-block scratch buffers so the audio callback never has to
+        // allocate.  renderNextBlock still guards against unexpected larger blocks.
+        ownBuffer.setSize (2, juce::jmax (1, samplesPerBlockExpected), false, true, true);
+        ownBuffer.clear();
+        shiftedMidi.ensureSize (juce::jmax (1024, samplesPerBlockExpected * 2));
 
         // Size the delay line for up to 1s of delay (2ch), and reset reverb.
         delayLine.setSize (2, juce::jmax (1, (int)(sampleRate * 1.0)), false, true, true);

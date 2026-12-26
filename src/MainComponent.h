@@ -1046,6 +1046,11 @@ private:
     juce::uint32 scalePadMask = 0;   // bit per pad filled by the spread (incl. root)
     juce::File scaleSourceFile;   // auto-clears the scale when a different sample loads
 
+    // Per-pad preload generation tokens — a background preload whose token is stale
+    // must not resurrect old audio after a bank switch/clear/shuffle.  Message thread only.
+    std::array<int, PadManager::kMaxPads>       padPreloadToken {};
+    std::array<int, PadManager::kNumGlobalPads> globalPreloadToken {};
+
     // Sequencer undo stack (bounded).
     std::vector<SeqPattern> seqUndoStack;
 

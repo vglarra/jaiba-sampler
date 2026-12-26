@@ -14,6 +14,12 @@
 #include <vfw.h>  // Add this for GetOpenFileNamePreviewA
 #endif
 
+#if JUCE_LINUX
+#include <pthread.h>
+#include <sched.h>
+#include <cerrno>
+#endif
+
 #include "X11Fullscreen.h"
 
 
@@ -44,6 +50,38 @@ static UiTheme themeFromName (const juce::String& name)
 // Defined near the bottom of this file; declared here because the status timer
 // (which runs before it in the file) needs it.
 static double readCpuTemperatureC();
+
+#if JUCE_LINUX
+// Promote only the thread that runs the audio callback to SCHED_FIFO.  Called once
+// per audio thread from getNextAudioBlock(); if the user lacks RT privileges it
+// fails harmlessly and the app keeps running with normal scheduling.
+static void promoteAudioThreadToRealtime()
+{
+    thread_local bool tried = false;
+    if (tried) return;
+    tried = true;
+
+    struct sched_param cur {};
+    int policy = SCHED_OTHER;
+    if (pthread_getschedparam (pthread_self(), &policy, &cur) == 0
+        && (policy == SCHED_FIFO || policy == SCHED_RR))
+        return;
+
+    struct sched_param sp {};
+    sp.sched_priority = 70;
+    if (pthread_setschedparam (pthread_self(), SCHED_FIFO, &sp) == 0)
+    {
+        printf ("[AUDIO] Audio callback thread promoted to SCHED_FIFO/70\n");
+        fflush (stdout);
+    }
+    else
+    {
+        printf ("[AUDIO] Audio callback SCHED_FIFO/70 not permitted: %s\n",
+                std::strerror (errno));
+        fflush (stdout);
+    }
+}
+#endif
 
 MainComponent::MainComponent()
     : sampleListBox("samples", nullptr),
@@ -788,11 +826,19 @@ MainComponent::MainComponent()
     highNoteSlider.addListener(this);
     rootNoteSlider.addListener(this);
     
-    // Set up audio
-    setAudioChannels(0, 2);
-    
-    // IMPORTANT: Load audio settings BEFORE applying the default buffer size
-    // This ensures saved settings override the default
+    // Set up audio.  If a saved device state exists, pass it straight into the
+    // first open so ALSA never briefly grabs the system default (44100/512)
+    // before restoring the saved Delta-direct configuration.
+    {
+        std::unique_ptr<juce::XmlElement> savedXml;
+        if (configManager != nullptr)
+        {
+            const juce::String xmlText = configManager->getAudioDeviceStateXml();
+            if (xmlText.isNotEmpty())
+                savedXml = juce::XmlDocument::parse (xmlText);
+        }
+        setAudioChannels (0, 2, savedXml.get());
+    }
     loadAudioSettings();
     
     // Note: Don't set a default buffer size here - it will override saved settings
@@ -940,16 +986,22 @@ void MainComponent::prepareToPlay(int samplesPerBlockExpected, double sampleRate
         return pad().getSpectrumSnapshot(dest, numBins);
     });
 
-    const double bufMs = (double)samplesPerBlockExpected / sampleRate * 1000.0;
+    const double periodMs = (double)samplesPerBlockExpected / sampleRate * 1000.0;
     auto* device = deviceManager.getCurrentAudioDevice();
     const char* driverType = device ? device->getTypeName().toRawUTF8() : "none";
-    printf ("[LATENCY-REPORT] Buffer: %d samples = %.2f ms  SR: %.0f Hz  Driver: %s\n",
-            samplesPerBlockExpected, bufMs, sampleRate, driverType);
+    const int outLatency = device ? device->getOutputLatencyInSamples() : 0;
+    const double outLatencyMs = sampleRate > 0.0 ? (double)outLatency / sampleRate * 1000.0 : 0.0;
+    printf ("[LATENCY-REPORT] Period: %d samples = %.2f ms  Output latency: %d samples = %.2f ms  SR: %.0f Hz  Driver: %s\n",
+            samplesPerBlockExpected, periodMs, outLatency, outLatencyMs, sampleRate, driverType);
     fflush (stdout);
 }
 
 void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill)
 {
+#if JUCE_LINUX
+    promoteAudioThreadToRealtime();
+#endif
+
     // muteOutput is set true by the message thread during sample-change to guarantee a
     // silent, zeroed buffer while the sampler is being rebuilt.  Checked atomically so
     // the audio thread sees it within one block (~6 ms) with no locks required.
@@ -1825,10 +1877,14 @@ void MainComponent::updateDeviceInfo()
         const juce::int64 latUs = pad().lastMidiLatencyUs.exchange(-1, std::memory_order_relaxed);
         if (latUs >= 0)
         {
-            const double bufMs = (pad().getSampleRate() > 0)
-                ? (double)deviceManager.getCurrentAudioDevice()->getCurrentBufferSizeSamples()
-                  / pad().getSampleRate() * 1000.0
+            const double sr = pad().getSampleRate();
+            auto* device = deviceManager.getCurrentAudioDevice();
+            const double periodMs = (device != nullptr && sr > 0.0)
+                ? (double) device->getCurrentBufferSizeSamples() / sr * 1000.0
                 : 0.0;
+            printf ("[LATENCY] MIDI->audio: %.1f us  (period %.2f ms)\n",
+                    (double) latUs, periodMs);
+            fflush (stdout);
         }
     }
     {
@@ -1962,40 +2018,28 @@ void MainComponent::loadAudioSettings()
         return;
 
     const juce::String xmlText = configManager->getAudioDeviceStateXml();
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    deviceManager.getAudioDeviceSetup (setup);
+
+    bool usedSaved = false;
     if (xmlText.isNotEmpty())
     {
-        // Parse the stored XML and hand it back to the device manager.
-        // preferredSetupOptions = nullptr means: use exactly what's in the XML.
         auto xml = juce::XmlDocument::parse (xmlText);
-        if (xml != nullptr)
-        {
-            // setAudioChannels has already been called (with 0 in / 2 out) before
-            // loadAudioSettings() is invoked.  Passing the saved XML to initialise()
-            // reopens the device with the saved configuration — input device, active
-            // channels, buffer size, sample rate — overriding the defaults.
-            juce::String error = deviceManager.initialise (0, 2, xml.get(), true);
-            if (error.isNotEmpty())
-            {
-                printf ("[AUDIO] loadAudioSettings: initialise error: %s\n", error.toRawUTF8());
-                fflush (stdout);
-            }
-            else
-            {
-                juce::AudioDeviceManager::AudioDeviceSetup setup;
-                deviceManager.getAudioDeviceSetup (setup);
-                printf ("[AUDIO] Device state restored — output: %s  input: %s  buf: %d  SR: %.0f\n",
-                        setup.outputDeviceName.toRawUTF8(),
-                        setup.inputDeviceName.toRawUTF8(),
-                        setup.bufferSize,
-                        setup.sampleRate);
-                fflush (stdout);
-            }
-            return;
-        }
+        usedSaved = (xml != nullptr);
     }
 
-    // Fallback: no saved XML yet — use whatever setAudioChannels opened as default.
-    printf ("[AUDIO] No saved audio device state — using system default\n");
+    if (usedSaved)
+    {
+        printf ("[AUDIO] Device state restored — output: %s  input: %s  buf: %d  SR: %.0f\n",
+                setup.outputDeviceName.toRawUTF8(),
+                setup.inputDeviceName.toRawUTF8(),
+                setup.bufferSize,
+                setup.sampleRate);
+    }
+    else
+    {
+        printf ("[AUDIO] No saved audio device state — using system default\n");
+    }
     fflush (stdout);
 }
 
@@ -2424,8 +2468,10 @@ void MainComponent::clearAllSamples()
 
 void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettings settings)
 {
+    const int token = ++padPreloadToken[padIdx];
+
     // Run on a background thread so disk I/O never blocks the message thread.
-    backgroundThreads.addJob([this, padIdx, file, settings]()
+    backgroundThreads.addJob([this, padIdx, file, settings, token]()
     {
 
         std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
@@ -2487,9 +2533,13 @@ void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettin
 
 
         juce::MessageManager::callAsync(
-            [this, padIdx, sample, settings, file,
+            [this, padIdx, sample, settings, file, token,
              peaks = std::move(peaks), peakNumCh, peakNS, peakSR]() mutable
         {
+            // A newer preload/load/bank switch superseded this one — don't resurrect old audio.
+            if (token != padPreloadToken[padIdx]) return;
+            if (juce::File (padManager.padSettings[padIdx].sampleFilePath) != file) return;
+
             PadAudioEngine& engine = padManager.getEngine(padIdx);
 
             // Hard-stop any existing audio in that engine slot.
@@ -2578,7 +2628,9 @@ void MainComponent::preloadPadEngineAsync(int padIdx, juce::File file, PadSettin
 
 void MainComponent::preloadGlobalPadEngineAsync(int globalPadIdx, juce::File file, PadSettings settings)
 {
-    backgroundThreads.addJob([this, globalPadIdx, file, settings]()
+    const int token = ++globalPreloadToken[globalPadIdx];
+
+    backgroundThreads.addJob([this, globalPadIdx, file, settings, token]()
     {
         std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
         if (reader == nullptr)
@@ -2631,9 +2683,12 @@ void MainComponent::preloadGlobalPadEngineAsync(int globalPadIdx, juce::File fil
         }
 
         juce::MessageManager::callAsync(
-            [this, globalPadIdx, sample, settings, file,
+            [this, globalPadIdx, sample, settings, file, token,
              peaks = std::move(peaks), peakNumCh, peakNS, peakSR]() mutable
         {
+            if (token != globalPreloadToken[globalPadIdx]) return;
+            if (juce::File (padManager.globalSettings[globalPadIdx].sampleFilePath) != file) return;
+
             PadAudioEngine& engine = padManager.getGlobalEngine(globalPadIdx);
 
             engine.muteOutput.store(true);
@@ -2914,6 +2969,9 @@ void MainComponent::saveKitToFile (const juce::File& file)
 
 void MainComponent::loadKitFromFile (const juce::File& file)
 {
+    for (auto& t : padPreloadToken) ++t;
+    for (auto& t : globalPreloadToken) ++t;
+
     clearSpreadState();
 
     auto xml = juce::XmlDocument::parse (file);
@@ -3103,6 +3161,9 @@ void MainComponent::newKitAction()
 
 void MainComponent::clearAllPadsForNewKit()
 {
+    for (auto& t : padPreloadToken) ++t;
+    for (auto& t : globalPreloadToken) ++t;
+
     clearSpreadState();
 
     for (int i = 0; i < PadManager::kMaxPads; ++i)
@@ -3190,6 +3251,9 @@ void MainComponent::clearBankKitAction()
 
 void MainComponent::clearCurrentBankKit()
 {
+    for (auto& t : padPreloadToken) ++t;
+    for (auto& t : globalPreloadToken) ++t;
+
     const int bank1 = gjmManager.activeBank + 1;
     clearSpreadState();
 
@@ -3625,6 +3689,9 @@ void MainComponent::toggleCardMaximized ()
 
 void MainComponent::switchGjmBank (int bankIdx)
 {
+    for (auto& t : padPreloadToken) ++t;
+    for (auto& t : globalPreloadToken) ++t;
+
     if (bankIdx < 0 || bankIdx >= GjmManager::kNumBanks) return;
     if (!gjmManager.isLoaded) return;
 
@@ -4160,14 +4227,15 @@ void MainComponent::showSettingsMenu()
     const int currentBuf = setup.bufferSize;
 
     juce::PopupMenu bufferMenu;
-    const int bufSizes[] = { 64, 128, 256, 512 };
-    // IDs 10–13 reserved for buffer sizes
-    for (int i = 0; i < 4; ++i)
+    const int bufSizes[] = { 64, 96, 128, 256, 512 };
+    // IDs 10–14 reserved for buffer sizes
+    for (int i = 0; i < 5; ++i)
     {
         const int sz    = bufSizes[i];
         const double ms = (double)sz / (setup.sampleRate > 0 ? setup.sampleRate : 44100.0) * 1000.0;
         juce::String label = juce::String(sz) + " samples  (" + juce::String(ms, 1) + " ms)";
         if (sz == 64)  label += "  [very tight — may drop out]";
+        if (sz == 96)  label += "  [low latency]";
         if (sz == 128) label += "  [recommended]";
         if (sz == currentBuf) label = "* " + label;  // mark active size
         bufferMenu.addItem(10 + i, label);
@@ -4227,9 +4295,9 @@ void MainComponent::showSettingsMenu()
                            {
                                toggleFullscreen();
                            }
-                           else if (result >= 10 && result <= 13)
+                           else if (result >= 10 && result <= 14)
                            {
-                               const int newBufSizes[] = { 64, 128, 256, 512 };
+                               const int newBufSizes[] = { 64, 96, 128, 256, 512 };
                                const int newSize = newBufSizes[result - 10];
                                juce::AudioDeviceManager::AudioDeviceSetup s;
                                deviceManager.getAudioDeviceSetup(s);
@@ -4521,6 +4589,11 @@ void MainComponent::loadSampleFileAsync(const juce::File& file, bool autoPlay, b
                                       tBgStart, trimSnapshot]() mutable {
 
         const juce::int64 tMsgStart = (juce::int64)juce::Time::getMillisecondCounter();
+
+        // Cancel any in-flight preload for this pad so it can't overwrite this load.
+        ++padPreloadToken[padManager.selectedPadIndex];
+        if (padSelectionSource == PadSelectionSource::Global && selectedGlobalPadIndex >= 0)
+            ++globalPreloadToken[selectedGlobalPadIndex];
 
         // Capture this BEFORE setWaveform() resets the tune/centre/manual flags.
         // A manually pitched (untuned) pad keeps its pitch across Prev/Next
@@ -6149,6 +6222,8 @@ void MainComponent::shufflePadsAction()
             if (r != 1) return;
 
             const int selected = padManager.selectedPadIndex;
+            for (auto& t : padPreloadToken) ++t;
+            for (auto& t : globalPreloadToken) ++t;
             if (padSelectionSource != PadSelectionSource::Global)
                 captureSampleCardToPadSettings (selected);
 
