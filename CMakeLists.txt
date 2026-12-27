@@ -30,6 +30,7 @@ target_sources(JaibaSampler
         src/InputRecorder.h
         src/InputMeter.h
         src/MonitorRouting.h
+        src/LiveWaveform.h
         src/Sequencer.h
         src/SequencerGrid.h
         src/SequencerEngine.h

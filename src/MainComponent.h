@@ -24,6 +24,7 @@
 #include "Theme.h"
 #include "InputRecorder.h"
 #include "MonitorRouting.h"
+#include "LiveWaveform.h"
 
 class MainComponent : public juce::AudioAppComponent,
                       public juce::Button::Listener,
@@ -977,6 +978,10 @@ private:
     juce::AudioBuffer<float> inputCaptureScratch { 2, 512 };
     // Post-gain monitor source copied before the outputs are cleared.
     juce::AudioBuffer<float> inputMonitorScratch { 2, 512 };
+
+    // Live peak bins accumulated by the audio thread while recording and read
+    // by the WaveformComponent to draw the take in progress.
+    LiveRecordingWaveform liveRecordingWaveform;
 
     // Cross-thread transport/click atomics
     std::atomic<bool>    metronomeStandalone { false };

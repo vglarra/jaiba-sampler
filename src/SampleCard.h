@@ -14,6 +14,7 @@
 #include "InputRecorder.h"
 #include "InputMeter.h"
 #include "MonitorRouting.h"
+#include "LiveWaveform.h"
 
 // Forward declaration — EQDisplay is defined after WaveformViewport, before SampleCard.
 class EQDisplay;
@@ -2321,6 +2322,14 @@ juce::TextButton::ConnectedOnRight);
         waveformComponent->setAudioPeaks(std::move(copy), numCh, numSamples, sampleRate);
     }
 
+    // Wire the live recording peak source (owned by MainComponent) so the
+    // waveform view can draw the take while it is being captured.
+    void setLiveWaveformSource (const LiveRecordingWaveform* source)
+    {
+        if (waveformComponent != nullptr)
+            waveformComponent->setLiveWaveformSource (source);
+    }
+
     // Update the waveform display for a new file WITHOUT resetting any UI controls
     // (pitch, loop, ADSR, start/end markers, etc.).  Used when switching pads
     // where the audio is already in RAM — no full setWaveform() reset needed.
@@ -3829,7 +3838,31 @@ juce::TextButton::ConnectedOnRight);
             void setRecordingOverlay(bool active)
             {
                 isRecordingOverlayActive = active;
+                lastLiveBins = -1;
+                lastLiveSamples = -1;
                 repaint();
+            }
+
+            void setLiveWaveformSource (const LiveRecordingWaveform* source)
+            {
+                liveSource = source;
+                repaint();
+            }
+
+            // Called from SampleCard's 60fps timer while a Rec-tab take is running.
+            void updateLiveRecording()
+            {
+                if (! isRecordingOverlayActive || liveSource == nullptr)
+                    return;
+
+                const int bins = liveSource->getCompletedBins();
+                const juce::int64 samples = liveSource->getCapturedSamples();
+                if (bins != lastLiveBins || samples != lastLiveSamples)
+                {
+                    lastLiveBins = bins;
+                    lastLiveSamples = samples;
+                    repaint();
+                }
             }
 
             // ===== CROSSHAIR (touch readout) =====
@@ -3867,6 +3900,13 @@ juce::TextButton::ConnectedOnRight);
                 // Draw border
                 g.setColour(Theme::waveBorder());
                 g.drawRect(bounds, 2);
+
+                // Live capture view — replaces the pad waveform while recording.
+                if (isRecordingOverlayActive && liveSource != nullptr)
+                {
+                    paintLiveRecording (g, bounds);
+                    return;
+                }
 
                 // Loading indicator — shown while background thread reads the new file
                 if (isLoading)
@@ -4777,6 +4817,215 @@ juce::TextButton::ConnectedOnRight);
                 }
             }
 
+            // Draw the live recording (post-gain capture) instead of the pad file.
+            // The take grows from left to right over at least kMinVisibleSeconds,
+            // then compresses to fit the full recorded duration.
+            void paintLiveRecording (juce::Graphics& g, juce::Rectangle<int> bounds)
+            {
+                const int rulerHeight = 16;
+                auto innerBounds = bounds.reduced (2);
+                if (innerBounds.isEmpty())
+                    return;
+
+                auto rulerBounds    = innerBounds.removeFromTop (rulerHeight);
+                auto waveformBounds = innerBounds;
+                const int renderWidth  = waveformBounds.getWidth();
+                const int renderHeight = waveformBounds.getHeight();
+                if (renderWidth <= 0 || renderHeight <= 0)
+                    return;
+
+                const int completed = liveSource->getCompletedBins();
+                const int numChannels = liveSource->getNumChannels();
+                const double sampleRate = liveSource->getSampleRate();
+                const juce::int64 recordedSamples = (juce::int64) completed
+                                                    * LiveRecordingWaveform::kSamplesPerBin;
+                const double recordedDuration = sampleRate > 0.0
+                    ? (double) recordedSamples / sampleRate : 0.0;
+                const double elapsed = sampleRate > 0.0
+                    ? (double) liveSource->getCapturedSamples() / sampleRate : 0.0;
+                const double visibleDuration = juce::jmax (
+                    LiveRecordingWaveform::kMinVisibleSeconds, recordedDuration);
+                const double samplesPerPixel = (visibleDuration * sampleRate)
+                                                / (double) renderWidth;
+
+                // Subtle red recording tint over the waveform area.
+                g.setColour (juce::Colour (0x18FF3B30));
+                g.fillRect (waveformBounds);
+
+                // Time ruler for the live take.
+                g.setColour (Theme::waveRulerBackground());
+                g.fillRect (rulerBounds);
+                g.setColour (Theme::waveRulerText());
+                g.drawRect (rulerBounds, 1);
+                g.setFont (juce::Font (9.0f));
+
+                const float pixelsPerSecond = (float) renderWidth / (float) visibleDuration;
+                double majorInterval = 1.0, minorInterval = 0.5;
+                getTickIntervals (pixelsPerSecond, majorInterval, minorInterval);
+
+                for (double t = 0.0; t <= visibleDuration + 0.0001; t += minorInterval)
+                {
+                    const int n = (int) std::round (t / minorInterval);
+                    const bool isMajor = (n % 2 == 0);
+                    const float x = rulerBounds.getX()
+                                    + (float) (t / visibleDuration * renderWidth);
+                    if (x >= rulerBounds.getRight())
+                        break;
+
+                    g.setColour (Theme::tickColour (isMajor));
+                    const int tickH = isMajor ? 8 : 4;
+                    g.drawVerticalLine ((int) (x + 0.5f),
+                                        rulerBounds.getBottom() - tickH,
+                                        rulerBounds.getBottom() - 1);
+
+                    if (isMajor)
+                    {
+                        g.setColour (Theme::rulerLabel());
+                        g.drawText (juce::String (t, majorInterval < 0.1 ? 2 : 1),
+                                    (int) (x + 0.5f) - 15, rulerBounds.getY(),
+                                    30, rulerHeight - 4,
+                                    juce::Justification::centred, false);
+                    }
+                }
+
+                const float ampScale = displayGain * waveAmpZoom;
+                const auto* data = liveSource->getBins();
+                auto peaksForPixel = [&] (int x, float& minL, float& maxL,
+                                          float& minR, float& maxR)
+                {
+                    const double s0 = (double) x * samplesPerPixel;
+                    const double s1 = juce::jmin ((double) recordedSamples,
+                                                  (double) (x + 1) * samplesPerPixel);
+                    int b0 = (int) std::floor (s0 / (double) LiveRecordingWaveform::kSamplesPerBin);
+                    int b1 = (int) std::ceil  (s1 / (double) LiveRecordingWaveform::kSamplesPerBin);
+                    b0 = juce::jlimit (0, completed - 1, b0);
+                    b1 = juce::jlimit (b0 + 1, completed, b1);
+
+                    minL = minR = 1.0f;
+                    maxL = maxR = -1.0f;
+                    for (int b = b0; b < b1; ++b)
+                    {
+                        minL = juce::jmin (minL, data[b].minL);
+                        maxL = juce::jmax (maxL, data[b].maxL);
+                        minR = juce::jmin (minR, data[b].minR);
+                        maxR = juce::jmax (maxR, data[b].maxR);
+                    }
+                };
+
+                if (completed > 0)
+                {
+                    const juce::Colour liveColour (0xFFFF5A3C);
+
+                    if (numChannels > 1)
+                    {
+                        const int halfHeight = renderHeight / 2;
+                        const int leftTop = waveformBounds.getY();
+                        const int leftBottom = leftTop + halfHeight;
+                        const int rightTop = leftBottom;
+                        const int rightBottom = waveformBounds.getBottom();
+
+                        juce::Path leftPath, rightPath;
+                        for (int x = 0; x < renderWidth; ++x)
+                        {
+                            if ((double) x * samplesPerPixel >= (double) recordedSamples)
+                                break;
+
+                            float minL, maxL, minR, maxR;
+                            peaksForPixel (x, minL, maxL, minR, maxR);
+                            minL *= ampScale; maxL *= ampScale;
+                            minR *= ampScale; maxR *= ampScale;
+
+                            const float xPos = (float) waveformBounds.getX() + (float) x;
+                            const float lc  = leftTop + halfHeight * 0.5f;
+                            const float lhh = halfHeight * 0.5f;
+                            leftPath.startNewSubPath (xPos,
+                                juce::jlimit ((float) leftTop + 1.0f, (float) leftBottom - 1.0f,
+                                              lc - maxL * lhh));
+                            leftPath.lineTo (xPos,
+                                juce::jlimit ((float) leftTop + 1.0f, (float) leftBottom - 1.0f,
+                                              lc - minL * lhh));
+
+                            const float rc  = rightTop + halfHeight * 0.5f;
+                            const float rhh = halfHeight * 0.5f;
+                            rightPath.startNewSubPath (xPos,
+                                juce::jlimit ((float) rightTop + 1.0f, (float) rightBottom - 1.0f,
+                                              rc - maxR * rhh));
+                            rightPath.lineTo (xPos,
+                                juce::jlimit ((float) rightTop + 1.0f, (float) rightBottom - 1.0f,
+                                              rc - minR * rhh));
+                        }
+
+                        g.setColour (liveColour);
+                        g.strokePath (leftPath,  juce::PathStrokeType (1.5f));
+                        g.strokePath (rightPath, juce::PathStrokeType (1.5f));
+
+                        g.setColour (Theme::waveLine());
+                        g.drawHorizontalLine (leftBottom, waveformBounds.getX(),
+                                              waveformBounds.getRight());
+                        g.setFont (juce::Font (10.0f));
+                        g.drawText ("L", waveformBounds.getX() + 5, leftTop + 2, 20, 15,
+                                    juce::Justification::left);
+                        g.drawText ("R", waveformBounds.getX() + 5, rightTop + 2, 20, 15,
+                                    juce::Justification::left);
+                    }
+                    else
+                    {
+                        juce::Path wave;
+                        const float centerY = waveformBounds.getY() + renderHeight * 0.5f;
+                        const float halfHt  = renderHeight * 0.5f;
+                        for (int x = 0; x < renderWidth; ++x)
+                        {
+                            if ((double) x * samplesPerPixel >= (double) recordedSamples)
+                                break;
+
+                            float minL, maxL, minR, maxR;
+                            peaksForPixel (x, minL, maxL, minR, maxR);
+                            minL *= ampScale; maxL *= ampScale;
+
+                            const float xPos = (float) waveformBounds.getX() + (float) x;
+                            const float yTop = juce::jlimit (
+                                (float) waveformBounds.getY() + 1.0f,
+                                (float) waveformBounds.getBottom() - 1.0f,
+                                centerY - maxL * halfHt);
+                            const float yBottom = juce::jlimit (
+                                (float) waveformBounds.getY() + 1.0f,
+                                (float) waveformBounds.getBottom() - 1.0f,
+                                centerY - minL * halfHt);
+                            wave.startNewSubPath (xPos, yTop);
+                            wave.lineTo (xPos, yBottom);
+                        }
+                        g.setColour (liveColour);
+                        g.strokePath (wave, juce::PathStrokeType (1.5f));
+                    }
+                }
+
+                // Center line / stereo divider.
+                g.setColour (Theme::waveLine().withAlpha (0.5f));
+                if (numChannels > 1)
+                    g.drawHorizontalLine (waveformBounds.getY() + renderHeight / 2,
+                                          waveformBounds.getX(), waveformBounds.getRight());
+                else
+                    g.drawHorizontalLine (waveformBounds.getCentreY(),
+                                          waveformBounds.getX(), waveformBounds.getRight());
+
+                // REC badge + elapsed time, top-right inside the waveform.
+                {
+                    const juce::String timeText = juce::String (elapsed, 1) + "s";
+                    auto badge = juce::Rectangle<int> (
+                        juce::jmax (waveformBounds.getX(), waveformBounds.getRight() - 112),
+                        waveformBounds.getY() + 6, 104, 18);
+                    g.setColour (juce::Colour (0xCC000000));
+                    g.fillRoundedRectangle (badge.toFloat(), 3.0f);
+                    g.setColour (juce::Colour (0xFFFF4B3A));
+                    g.fillEllipse ((float) badge.getX() + 6.0f, (float) badge.getY() + 6.0f,
+                                   6.0f, 6.0f);
+                    g.setColour (juce::Colours::white);
+                    g.setFont (juce::Font (11.0f, juce::Font::bold));
+                    g.drawText ("REC  " + timeText, badge.withTrimmedLeft (14),
+                                juce::Justification::centredLeft, false);
+                }
+            }
+
             juce::AudioFormatManager& formatManager;
             juce::File& currentAudioFile;
             int& pitchOffset;
@@ -4791,6 +5040,9 @@ juce::TextButton::ConnectedOnRight);
             bool loopHighlightEnabled   = false;
             bool isLoading              = false;  // true while background thread reads new file
             bool isRecordingOverlayActive = false;  // true while Rec tab is recording
+            const LiveRecordingWaveform* liveSource = nullptr;
+            int lastLiveBins = -1;
+            juce::int64 lastLiveSamples = -1;
 
             // Grid snap display state
             bool   gridSnapActive        = false;
@@ -6568,6 +6820,7 @@ void adjustPitchUp()
                   : 1;
         waveformComponent->setPlayheadBounceAndDirection(dir, bounceEnabledState);
         waveformComponent->setPlayheadPosition(pos);
+        waveformComponent->updateLiveRecording();
     }
 
     //==============================================================================

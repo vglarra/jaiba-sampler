@@ -953,6 +953,7 @@ MainComponent::MainComponent()
                            std::memory_order_relaxed);
     sampleCard.setRecInputGain (recInputGainDb);
     sampleCard.setInputMeterSources (&inputPeakL, &inputPeakR);
+    sampleCard.setLiveWaveformSource (&liveRecordingWaveform);
 
     // Rec tab monitor: route/volume are restored, but the Monitor toggle always
     // starts OFF each launch to prevent accidental feedback.
@@ -1221,6 +1222,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                                 monR[mi] = rSample;
                         }
                     }
+
+                    // Feed the live waveform display with the post-gain take.
+                    liveRecordingWaveform.pushBlock (dstL, dstR, chunk);
 
                     const float* ptrs[2] = { dstL, dstR };
                     writer->write (ptrs, chunk);
@@ -7160,6 +7164,7 @@ void MainComponent::proceedWithRecording (int inputSourceId, int targetPadIndex)
     auto* threadedWriter = new juce::AudioFormatWriter::ThreadedWriter (
         rawWriter, wavWriterThread, 65536);
 
+    liveRecordingWaveform.begin ((int) numRecordChannels, outSR);
     inputRecordWriter.store (threadedWriter, std::memory_order_release);
     inputRecordActive.store (true,           std::memory_order_release);
 

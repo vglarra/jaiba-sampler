@@ -153,7 +153,13 @@ Recording flow:
    Cancel dialog runs before recording; cancelling leaves the Rec tab ready.
    Switching pads while a take is running does not change the destination — the
    take returns to the pad that was selected when Record was pressed.
-4. While recording, the waveform shows the existing red `RECORDING...` overlay.
+4. While recording, the waveform view switches to a **live view of the take**:
+   post-gain capture peaks are accumulated on the audio thread and drawn growing
+   from left to right (stereo L/R or mono), with a time ruler and a `REC` +
+   elapsed-time badge. The view shows at least 2 seconds of time so new audio
+   grows in from the left instead of stretching over the whole width, then fits
+   the full take as it gets longer. This replaces the old pad waveform for the
+   duration of the take.
 5. The source selector is remembered across restarts and is locked while a
    take is running.
 
@@ -188,8 +194,10 @@ compatibility with existing kits; no Rec-tab UI or engine writes to them now.
 ## 7. Files
 
 - `src/InputRecorder.h` — source definitions and channel mapping
+- `src/LiveWaveform.h` — lock-free live capture peak bins for the waveform view
 - `src/SampleCard.h` — Rec-tab UI (source combo, Record/Stop, selected-pad
-  destination, G-pad transfer, shared Metronome/Tap, monitor controls)
+  destination, G-pad transfer, shared Metronome/Tap, monitor controls) and the
+  live recording waveform rendering
 - `src/MainComponent.cpp/.h` — input-channel open/migration, WAV capture,
   finalize-to-pad, removal of old pattern recorder
 - `src/ConfigurationManager.h` — `recInputSource`, `recInputGainDb`,
