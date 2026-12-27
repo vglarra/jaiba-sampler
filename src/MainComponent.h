@@ -22,6 +22,7 @@
 #include "LevelMeter.h"
 #include "FftVisualizerView.h"
 #include "Theme.h"
+#include "InputRecorder.h"
 
 class MainComponent : public juce::AudioAppComponent,
                       public juce::Button::Listener,
@@ -437,17 +438,13 @@ private:
     void normChanged(bool enabled, float targetDb) override;
     void padGainChanged(float gain) override;
     void panChanged(float pan) override;
-    void beginRecording(double bpm, double quantInBeats,
-                        bool metronomeOn, int targetPadIndex, bool overdub) override;
-    void proceedWithRecording(double bpm, double quantInBeats,
-                              bool metronomeOn, int targetPadIndex, bool overdub);
+    void beginRecording(int inputSourceId, int targetPadIndex) override;
+    void proceedWithRecording(int inputSourceId, int targetPadIndex);
     void endRecording() override;
-    void playbackQuantisedEvents() override;
+    void inputSourceChanged(int inputSourceId) override;
+    void inputGainChanged(float gainDb) override;
     void metronomeStandaloneChanged (bool on, double bpm) override;
     void metronomeVolumeChanged     (float vol) override;
-    void savePattern() override;
-    void loadPattern() override;
-    void clearPattern() override;
     void dropTargetPad(int padIndex) override;
     void dropTargetPadWithCallback(int padIndex, std::function<void()> onDropComplete);
     void executeDropPad(int padIdx);  // runs the actual drop after file-disposition dialogs
@@ -945,30 +942,46 @@ private:
     bool writeKitXmlToFile (const juce::File& file);
 
     //==============================================================================
-    // Recording engine
+    // Rec tab input recorder + shared click/sequencer transport state
+    //
+    // The audio thread captures the selected sound-card input channels into a WAV
+    // via ThreadedWriter.  The message thread owns the writer lifetime and, after
+    // Stop, loads the finished take into inputRecordTargetPad.
+    std::atomic<bool>    inputRecordActive   { false };
+    std::atomic<int>     inputRecordChL      { 0 };
+    std::atomic<int>     inputRecordChR      { -1 };
+    std::atomic<juce::AudioFormatWriter::ThreadedWriter*> inputRecordWriter { nullptr };
 
-    struct RecordedEvent { int padIndex = 0; double beatTime = 0.0; };
+    // Live input monitoring + digital gain (Rec tab meter and capture).
+    std::atomic<int>   inputMonitorChL { 0 };
+    std::atomic<int>   inputMonitorChR { -1 };
+    std::atomic<float> inputGainLinear { 1.0f };
+    std::atomic<float> inputPeakL { 0.0f };
+    std::atomic<float> inputPeakR { 0.0f };
+    float recInputGainDb = 0.0f;
 
-    // Cross-thread atomics
-    std::atomic<bool>    recIsActive         { false };  // armed: events + WAV active
-    std::atomic<bool>    recWaitForBeat      { false };  // WAV open but waiting for beat 0
-    std::atomic<bool>    recMetronomeOn      { false };  // beep wanted (rec or standalone)
-    std::atomic<bool>    metronomeStandalone { false };  // standalone metro (no recording)
-    std::atomic<float>   metronomeVolume     { 0.5f  };  // 0–1, independent beep gain
-    std::atomic<double>  recSongBeatPos      { 0.0   };  // shared beat clock
-    std::atomic<double>  recBpmAtomic        { 120.0 };  // BPM for beat clock + metro
-    std::atomic<bool>    syncClickToSeq      { true  };  // lock the click to the sequencer's playhead
-    std::atomic<bool>    seqStartPending     { false };  // armed: start on the next click beat
-    std::atomic<int>     clickBeatsPerBar    { 4 };      // metronome accent grouping
-    std::atomic<int>     clickDenominator    { 4 };      // metronome accent grouping
-    std::atomic<bool>    seqRecording        { false };  // Record mode + unlocked
-    std::atomic<bool>    nextBarTrigger      { false };  // slot trigger: switch at the next bar
-    std::atomic<int64_t> recBeatSampleOffset { 0 };      // WAV samples before beat 0
+    // Scratch used to apply gain to capture blocks before writing (never resized
+    // from the audio thread; processing chunks to this capacity if needed).
+    juce::AudioBuffer<float> inputCaptureScratch { 2, 512 };
 
-    // Message-thread-only parameters (written before arming)
-    int    recTargetPad    = 15;
-    double recQuantInBeats = 0.0625;
-    bool   overdubMode     = false;  // true = merge new events with existing recQuantised
+    // Cross-thread transport/click atomics
+    std::atomic<bool>    metronomeStandalone { false };
+    std::atomic<float>   metronomeVolume     { 0.5f  };
+    std::atomic<double>  recSongBeatPos      { 0.0   };
+    std::atomic<double>  recBpmAtomic        { 120.0 };
+    std::atomic<bool>    syncClickToSeq      { true  };
+    std::atomic<bool>    seqStartPending     { false };
+    std::atomic<int>     clickBeatsPerBar    { 4 };
+    std::atomic<int>     clickDenominator    { 4 };
+    std::atomic<bool>    seqRecording        { false };
+    std::atomic<bool>    nextBarTrigger      { false };
+
+    // Message-thread-only input recorder state
+    bool   inputFinalizePending = false;
+    int    recInputSource       = 0;
+    juce::File inputRecordOutputFile;
+    TrimSettingsSnapshot inputTargetSnap;
+    int    inputRecordTargetPad = -1;
 
     // Audio-thread-only metronome state (no sync needed)
     int    recLastBeat       = -1;
@@ -976,24 +989,8 @@ private:
     double recMetroBeepPhase = 0.0;
     double recMetroBeepFreq  = 1000.0;   // accented (higher) on the bar's first beat
 
-    // Message-thread-only event storage
-    std::vector<RecordedEvent> recEvents;
-    std::vector<RecordedEvent> recQuantised;
-
-    // Pattern playback (message thread)
-    bool        recPatternPlaying = false;
-    juce::int64 recPatternStartMs = 0;
-    int         recPatternIdx     = 0;
-
-    class PatternPlayTimer : public juce::Timer
-    {
-    public:
-        PatternPlayTimer(MainComponent& o) : owner(o) {}
-        void timerCallback() override { owner.tickPatternPlayback(); }
-    private:
-        MainComponent& owner;
-    };
-    PatternPlayTimer patternPlayTimer { *this };
+    // Physical input channel -> compact buffer channel (built in prepareToPlay).
+    std::array<int, JaibaInput::kNumAnalogInputs> inputToBufferMap {};
 
     // Song mode: advances the song when the current entry finishes its loops.
     class SongTimer : public juce::Timer
@@ -1006,20 +1003,13 @@ private:
     };
     SongTimer songTimer { *this };
 
-    // Live output capture — taps master mix into WAV while user plays live.
-    // Audio thread writes to this writer; message thread owns lifetime.
-    juce::TimeSliceThread              wavWriterThread { "WAV Writer" };
-    std::atomic<juce::AudioFormatWriter::ThreadedWriter*> liveRenderWriter { nullptr };
-    std::atomic<bool> liveRenderActive { false };
-    juce::File        liveRenderOutputFile;
-    TrimSettingsSnapshot liveTargetSnap;   // settings to apply to target pad after render
-    int               liveRenderTargetPad { -1 };
+    // Input capture writer thread.  Audio thread writes to the writer; message
+    // thread owns its lifetime through finalizeInputRecording() / cancel.
+    juce::TimeSliceThread wavWriterThread { "WAV Writer" };
 
-    void quantiseRecordedEvents();
-    void finalizeLiveRender();   // called by endRecording(); closes WAV + optionally quantizes
-    void tickPatternPlayback();  // only used by "Play Pattern" preview button
-    void saveCurrentPattern();   // shows input dialog, saves to padManager.getSettings(recTargetPad)
-    void loadPatternFromPad();   // shows popup menu, loads into recQuantised
+    bool isInputSourceAvailable(int sourceId, juce::String* reason = nullptr);
+    void finalizeInputRecording();
+    void cancelInputRecording();
 
     // ===== UI theme =====
     // Horizontal waveform zoom that survives pad switches (global editing

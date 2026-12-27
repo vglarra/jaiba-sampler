@@ -18,10 +18,58 @@
 #include <pthread.h>
 #include <sched.h>
 #include <cerrno>
+#include <alsa/asoundlib.h>
 #endif
 
 #include "X11Fullscreen.h"
 
+#if JUCE_LINUX
+// Write one ICE1712 mixer integer control by name/index.  Used only on the
+// Delta 1010LT capture path; missing controls are harmless.
+static void setIce1712MixerInt (snd_ctl_t* ctl, const char* name,
+                                unsigned int index,
+                                long value0, long value1, bool stereo)
+{
+    snd_ctl_elem_id_t* id = nullptr;
+    snd_ctl_elem_id_alloca (&id);
+    snd_ctl_elem_id_set_interface (id, SND_CTL_ELEM_IFACE_MIXER);
+    snd_ctl_elem_id_set_name (id, name);
+    snd_ctl_elem_id_set_index (id, index);
+
+    snd_ctl_elem_value_t* val = nullptr;
+    snd_ctl_elem_value_alloca (&val);
+    snd_ctl_elem_value_set_id (val, id);
+    snd_ctl_elem_value_set_integer (val, 0, value0);
+    if (stereo)
+        snd_ctl_elem_value_set_integer (val, 1, value1);
+
+    snd_ctl_elem_write (ctl, val);
+}
+
+// ALSA/alsa-restore can leave the Delta 1010LT analog ADC faders attenuated
+// (-18…-34 dB in the workstation state file) and the capture monitor mixer
+// muted.  Set the capture side to unity so the Rec tab actually receives the
+// analog inputs.  This only touches the Delta capture controls (never output
+// volume or playback routing).
+static void prepareLinuxDeltaCaptureMixer()
+{
+    snd_ctl_t* ctl = nullptr;
+    if (snd_ctl_open (&ctl, "default", 0) < 0 || ctl == nullptr)
+    {
+        if (snd_ctl_open (&ctl, "hw:CARD=M1010LT", 0) < 0 || ctl == nullptr)
+            return;
+    }
+
+    for (unsigned int i = 0; i < 8; ++i)
+    {
+        setIce1712MixerInt (ctl, "ADC Volume", i, 127, 0, false); // 0 dB
+        setIce1712MixerInt (ctl, "H/W Multi Capture Switch", i, 1, 1, true);
+        setIce1712MixerInt (ctl, "H/W Multi Capture Volume", i, 96, 96, true);
+    }
+
+    snd_ctl_close (ctl);
+}
+#endif
 
 //==============================================================================
 static juce::String themeName (UiTheme t)
@@ -197,13 +245,6 @@ MainComponent::MainComponent()
         // Note off is sent by onPadReleased (mouseUp), not on a timer.
         padManager.chokeOthers (padIndex);
         engine.getSynthesiser().noteOn (1, note, 1.0f);
-
-        // Record this trigger if the recording engine is active and this isn't the target pad
-        if (recIsActive.load (std::memory_order_acquire) && padIndex != recTargetPad)
-        {
-            const double beatNow = recSongBeatPos.load (std::memory_order_relaxed);
-            recEvents.push_back ({ padIndex, beatNow });
-        }
     };
 
     padGrid.onPadReleased = [this] (int padIndex)
@@ -829,6 +870,12 @@ MainComponent::MainComponent()
     // Set up audio.  If a saved device state exists, pass it straight into the
     // first open so ALSA never briefly grabs the system default (44100/512)
     // before restoring the saved Delta-direct configuration.
+    //
+    // We open the 8 analog input channels (+ 2 outputs) so the Rec tab can
+    // switch between mic/RCA sources without reopening the device.  The ICE1712
+    // hardware capture stream is 12 channels (8 analog + S/PDIF + mixer), but
+    // only channels 0-7 (the analog inputs) are requested.  Older saved states
+    // have no input device/mask: migrate them to the full-duplex device.
     {
         std::unique_ptr<juce::XmlElement> savedXml;
         if (configManager != nullptr)
@@ -837,9 +884,41 @@ MainComponent::MainComponent()
             if (xmlText.isNotEmpty())
                 savedXml = juce::XmlDocument::parse (xmlText);
         }
-        setAudioChannels (0, 2, savedXml.get());
+
+        if (savedXml != nullptr && savedXml->hasTagName ("DEVICESETUP"))
+        {
+            const juce::String outputName =
+                savedXml->getStringAttribute ("audioDeviceName").isNotEmpty()
+                    ? savedXml->getStringAttribute ("audioDeviceName")
+                    : savedXml->getStringAttribute ("audioOutputDeviceName");
+
+            if (savedXml->getStringAttribute ("audioInputDeviceName").isEmpty()
+                && outputName.isNotEmpty())
+            {
+                if (savedXml->hasAttribute ("audioDeviceName"))
+                    savedXml->setAttribute ("audioDeviceName", outputName);
+                else
+                    savedXml->setAttribute ("audioInputDeviceName", outputName);
+            }
+
+            // Always request the 8 analog inputs.  Removing an explicit mask lets
+            // setAudioChannels(8, 2) apply its default input mask.
+            savedXml->removeAttribute ("audioDeviceInChans");
+        }
+
+        setAudioChannels (8, 2, savedXml.get());
     }
     loadAudioSettings();
+
+#if JUCE_LINUX
+    if (auto* dev = deviceManager.getCurrentAudioDevice())
+    {
+        const auto deviceName = dev->getName();
+        if (deviceName.containsIgnoreCase ("Delta 1010LT")
+            || deviceName.containsIgnoreCase ("M1010LT"))
+            prepareLinuxDeltaCaptureMixer();
+    }
+#endif
     
     // Note: Don't set a default buffer size here - it will override saved settings
     // The loadAudioSettings() method above will handle restoring the saved buffer
@@ -852,6 +931,24 @@ MainComponent::MainComponent()
     
     // Load last session (sample, MIDI settings, directory)
     loadLastSession();
+
+    // Restore the Rec tab's selected sound-card input source + input gain, and
+    // wire the live post-gain peak atomics into the Rec-tab dB meter.
+    recInputSource = JaibaInput::clampId (
+        configManager != nullptr ? configManager->getRecInputSource() : 0);
+    if (const auto* src = JaibaInput::find (recInputSource))
+    {
+        inputMonitorChL.store (src->channelA, std::memory_order_relaxed);
+        inputMonitorChR.store (src->channelB, std::memory_order_relaxed);
+    }
+    sampleCard.setRecInputSource (recInputSource);
+
+    recInputGainDb = juce::jlimit (-24.0f, 24.0f,
+        configManager != nullptr ? configManager->getRecInputGainDb() : 0.0f);
+    inputGainLinear.store (juce::Decibels::decibelsToGain (recInputGainDb),
+                           std::memory_order_relaxed);
+    sampleCard.setRecInputGain (recInputGainDb);
+    sampleCard.setInputMeterSources (&inputPeakL, &inputPeakR);
     
     // Start heartbeat — prints every 100ms on its own thread so we can see
     // exactly which intervals the message thread is blocked during sample loads.
@@ -948,8 +1045,7 @@ MainComponent::~MainComponent()
     cpuTimer.stopTimer();
     transientDetectionTimer.stopTimer();
     navDebounceTimer.stopTimer();
-    patternPlayTimer.stopTimer();
-    recIsActive.store(false);
+    inputRecordActive.store(false, std::memory_order_release);
     deviceManager.removeChangeListener(this);
 
     // Kill any active freeze/loop voices before audio shutdown.
@@ -961,6 +1057,11 @@ MainComponent::~MainComponent()
     pad().allNotesOff(0, false);
 
     shutdownAudio();
+
+    // The audio callback is now stopped, so the capture writer can be safely
+    // deleted (which flushes and closes the WAV file).
+    if (auto* writer = inputRecordWriter.exchange (nullptr, std::memory_order_acq_rel))
+        delete writer;
 }
 
 //==============================================================================
@@ -971,6 +1072,24 @@ void MainComponent::prepareToPlay(int samplesPerBlockExpected, double sampleRate
     fflush (stdout);
 
     midiCollector.reset(sampleRate);
+
+    // Build the physical-input -> compact-buffer channel map.  JUCE compacts
+    // active input channels in ascending order, so buffer channel N is the Nth
+    // active physical input.  Opening all 8 analog channels makes this the
+    // identity map, but the table keeps capture correct if fewer are enabled.
+    inputToBufferMap.fill (-1);
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        const auto activeInputs = device->getActiveInputChannels();
+        int compact = 0;
+        for (int phys = 0; phys < JaibaInput::kNumAnalogInputs; ++phys)
+            if (activeInputs[phys])
+                inputToBufferMap[(size_t) phys] = compact++;
+    }
+
+    // Pre-allocate the gain-application scratch (never resized on the audio thread).
+    inputCaptureScratch.setSize (2, juce::jmax (512, samplesPerBlockExpected),
+                                 false, false, true);
 
     // Delegate all audio engine initialization (FFT, EQ, voices) to PadManager.
     padManager.prepareToPlay(samplesPerBlockExpected, sampleRate);
@@ -1002,10 +1121,116 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     promoteAudioThreadToRealtime();
 #endif
 
+    // ── Input monitoring + capture (Rec tab) ─────────────────────────────────
+    // Read the selected sound-card inputs BEFORE clearing/rendering the output.
+    // Post-gain peaks feed the Rec-tab dB meter even when not recording; while
+    // recording, the gained samples are also written to the WAV writer.  With 8
+    // inputs + 2 outputs, JUCE's AudioSourcePlayer presents active input channels
+    // in buffer channels 0..7 (0-1 alias output pointers, 2-7 are temp buffers).
+    {
+        const bool recording = inputRecordActive.load (std::memory_order_acquire);
+        auto* writer = recording ? inputRecordWriter.load (std::memory_order_relaxed)
+                                 : nullptr;
+
+        const int physL = (recording ? inputRecordChL.load (std::memory_order_relaxed)
+                                     : inputMonitorChL.load (std::memory_order_relaxed));
+        const int physR = (recording ? inputRecordChR.load (std::memory_order_relaxed)
+                                     : inputMonitorChR.load (std::memory_order_relaxed));
+
+        const int bufL = (physL >= 0 && physL < JaibaInput::kNumAnalogInputs)
+                            ? inputToBufferMap[(size_t) physL] : -1;
+        const int bufR = (physR >= 0 && physR < JaibaInput::kNumAnalogInputs)
+                            ? inputToBufferMap[(size_t) physR] : -1;
+        const int numCh = bufferToFill.buffer->getNumChannels();
+        const int n     = bufferToFill.numSamples;
+        const float gain = inputGainLinear.load (std::memory_order_relaxed);
+
+        float peakL = 0.0f;
+        float peakR = 0.0f;
+
+        if (bufL >= 0 && bufL < numCh)
+        {
+            const float* left = bufferToFill.buffer->getReadPointer (
+                bufL, bufferToFill.startSample);
+            const bool stereoInput = (bufR >= 0 && bufR < numCh);
+            const float* right = stereoInput
+                ? bufferToFill.buffer->getReadPointer (bufR, bufferToFill.startSample)
+                : left;
+
+            if (writer != nullptr)
+            {
+                const int maxChunk = juce::jmax (1, inputCaptureScratch.getNumSamples());
+                int pos = 0;
+
+                while (pos < n)
+                {
+                    const int chunk = juce::jmin (n - pos, maxChunk);
+                    float* dstL = inputCaptureScratch.getWritePointer (0);
+                    float* dstR = inputCaptureScratch.getNumChannels() > 1
+                                    ? inputCaptureScratch.getWritePointer (1) : dstL;
+
+                    for (int i = 0; i < chunk; ++i)
+                    {
+                        const float l = left[pos + i] * gain;
+                        dstL[i] = l;
+                        peakL = juce::jmax (peakL, std::abs (l));
+
+                        if (stereoInput)
+                        {
+                            const float r = right[pos + i] * gain;
+                            dstR[i] = r;
+                            peakR = juce::jmax (peakR, std::abs (r));
+                        }
+                        else
+                        {
+                            dstR[i] = l;
+                        }
+                    }
+
+                    const float* ptrs[2] = { dstL, dstR };
+                    writer->write (ptrs, chunk);
+                    pos += chunk;
+                }
+
+                if (! stereoInput)
+                    peakR = peakL;
+            }
+            else
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    const float l = left[i] * gain;
+                    peakL = juce::jmax (peakL, std::abs (l));
+
+                    if (stereoInput)
+                    {
+                        const float r = right[i] * gain;
+                        peakR = juce::jmax (peakR, std::abs (r));
+                    }
+                }
+
+                if (! stereoInput)
+                    peakR = peakL;
+            }
+        }
+
+        inputPeakL.store (peakL, std::memory_order_relaxed);
+        inputPeakR.store (peakR, std::memory_order_relaxed);
+    }
+
+    // Output-only view of the first two channels starting at startSample, so the
+    // sampler renders into the real outputs and never into the temporary input
+    // channels JUCE appends when more inputs than outputs are open.
+    const int numOutCh = juce::jmin (2, bufferToFill.buffer->getNumChannels());
+    float* outPtrs[2] = { nullptr, nullptr };
+    for (int ch = 0; ch < numOutCh; ++ch)
+        outPtrs[ch] = bufferToFill.buffer->getWritePointer (ch, bufferToFill.startSample);
+    juce::AudioBuffer<float> outputBuffer (outPtrs, numOutCh, bufferToFill.numSamples);
+
     // muteOutput is set true by the message thread during sample-change to guarantee a
     // silent, zeroed buffer while the sampler is being rebuilt.  Checked atomically so
     // the audio thread sees it within one block (~6 ms) with no locks required.
-    bufferToFill.clearActiveBufferRegion();
+    outputBuffer.clear();
     if (pad().muteOutput.load())
         return;
 
@@ -1035,26 +1260,17 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
     // Delegate all per-pad audio rendering + EQ + FFT + normGain + volumeGain to PadManager.
     // PadManager also applies master volume after mixing all pads.
-    padManager.renderNextBlock(*bufferToFill.buffer, midiMessages, 0, bufferToFill.numSamples);
-
-    // ── Live output capture — tap master mix into WAV while pattern plays ─────
-    if (liveRenderActive.load (std::memory_order_acquire))
-    {
-        if (auto* w = liveRenderWriter.load (std::memory_order_relaxed))
-            w->write (bufferToFill.buffer->getArrayOfReadPointers(),
-                      bufferToFill.numSamples);
-    }
+    padManager.renderNextBlock(outputBuffer, midiMessages, 0, bufferToFill.numSamples);
 
     // ── Beat clock + metronome beep ──────────────────────────────────────────
-    // The clock runs whenever recording is active, waiting for a beat, or
-    // the standalone metronome is on.  This lets Metro work independently.
+    // Runs whenever the standalone metronome / sequencer click is on.  Input
+    // recording itself no longer arms the beat clock (the old pattern recorder
+    // waited for beat 0; the Rec tab now captures immediately).
     {
         const double sr = pad().getSampleRate();
         if (sr > 0.0)
         {
-            const bool clockOn = recIsActive.load     (std::memory_order_relaxed)
-                              || recWaitForBeat.load  (std::memory_order_relaxed)
-                              || metronomeStandalone.load (std::memory_order_relaxed);
+            const bool clockOn = metronomeStandalone.load (std::memory_order_relaxed);
 
             if (clockOn)
             {
@@ -1064,12 +1280,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                 double newBeat = oldBeat + delta;
 
                 // ── Click sync: lock the beat to the sequencer's playhead so the
-                //    downbeat lines up with the pattern.  Skipped while arming or
-                //    recording, so a take's own beat clock is never disturbed.
+                //    downbeat lines up with the pattern.
                 if (syncClickToSeq.load (std::memory_order_relaxed)
-                    && seqEngine.isPlaying()
-                    && ! recIsActive.load    (std::memory_order_relaxed)
-                    && ! recWaitForBeat.load (std::memory_order_relaxed))
+                    && seqEngine.isPlaying())
                 {
                     const double ppq = (double) juce::jmax (1, seqEngine.patternPpq());
                     newBeat = seqEngine.playheadTicks() / ppq;
@@ -1079,38 +1292,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                         recLastBeat = -1;
                 }
 
-                // ── Quantized record arm: fire at next beat boundary ──────────
-                if (recWaitForBeat.load (std::memory_order_relaxed))
-                {
-                    // Count WAV pre-roll samples while waiting
-                    recBeatSampleOffset.fetch_add (bufferToFill.numSamples,
-                                                   std::memory_order_relaxed);
-
-                    if ((int)std::floor (newBeat) > (int)std::floor (oldBeat))
-                    {
-                        // Beat crossed — arm recording from this exact block
-                        recWaitForBeat.store (false, std::memory_order_relaxed);
-                        recIsActive.store    (true,  std::memory_order_release);
-                        recSongBeatPos.store (0.0,   std::memory_order_relaxed);
-                        recLastBeat = -1;  // trigger beep immediately at beat 0
-                        juce::MessageManager::callAsync ([this]()
-                        {
-                            sampleCard.setRecordingActive (true, recTargetPad);
-                        });
-                    }
-                    else
-                    {
-                        recSongBeatPos.store (newBeat, std::memory_order_relaxed);
-                    }
-                }
-                else
-                {
-                    recSongBeatPos.store (newBeat, std::memory_order_relaxed);
-                }
+                recSongBeatPos.store (newBeat, std::memory_order_relaxed);
 
                 // ── Beat boundary ─────────────────────────────────────────────
-                // Tracked even while the click is silent, so switching the metronome
-                // on mid-beat waits for the next beat instead of firing at once.
                 {
                     const double beat = recSongBeatPos.load (std::memory_order_relaxed);
                     const int beatInt = (int) std::floor (beat);
@@ -1138,18 +1322,15 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                             seqEngine.beginPlaybackAt (-(double) k * tps);
                         }
 
-                        if (recMetronomeOn.load (std::memory_order_relaxed))
-                        {
-                            recMetroBeepLeft  = (int)(sr * 0.020);  // 20ms burst
-                            recMetroBeepPhase = 0.0;
+                        recMetroBeepLeft  = (int)(sr * 0.020);  // 20ms burst
+                        recMetroBeepPhase = 0.0;
 
-                            // Accent the bar's first beat; compound meters also
-                            // accent each dotted-quarter pulse.
-                            recMetroBeepFreq = SeqClick::pitchFor (
-                                SeqClick::accentFor (beatInt,
-                                                     clickBeatsPerBar.load (std::memory_order_relaxed),
-                                                     clickDenominator.load (std::memory_order_relaxed)));
-                        }
+                        // Accent the bar's first beat; compound meters also
+                        // accent each dotted-quarter pulse.
+                        recMetroBeepFreq = SeqClick::pitchFor (
+                            SeqClick::accentFor (beatInt,
+                                                 clickBeatsPerBar.load (std::memory_order_relaxed),
+                                                 clickDenominator.load (std::memory_order_relaxed)));
                     }
                 }
             }
@@ -1162,9 +1343,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                 const float mv  = padManager.getMasterVolume();
                 const float vol = metronomeVolume.load (std::memory_order_relaxed);
 
-                for (int ch = 0; ch < bufferToFill.buffer->getNumChannels(); ++ch)
+                for (int ch = 0; ch < outputBuffer.getNumChannels(); ++ch)
                 {
-                    float* data = bufferToFill.buffer->getWritePointer (ch, 0);
+                    float* data = outputBuffer.getWritePointer (ch);
                     for (int i = 0; i < n; ++i)
                     {
                         const float t   = (float)(i + 0.5f) / (float)n;
@@ -1192,7 +1373,7 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // sounding across bank switches.  It applies master volume itself (the pad mix
     // above already carries it), exactly like the metronome beep does.
     seqEngine.processBlock (bufferToFill.numSamples,
-                            *bufferToFill.buffer,
+                            outputBuffer,
                             recBpmAtomic.load (std::memory_order_relaxed),
                             padManager.getMasterVolume());
 
@@ -1295,9 +1476,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
         {
             const double phaseIncrement = sineWaveFrequency * juce::MathConstants<double>::twoPi / sampleRate;
 
-            for (int channel = 0; channel < bufferToFill.buffer->getNumChannels(); ++channel)
+            for (int channel = 0; channel < outputBuffer.getNumChannels(); ++channel)
             {
-                float* channelData = bufferToFill.buffer->getWritePointer(channel);
+                float* channelData = outputBuffer.getWritePointer(channel);
 
                 for (int i = 0; i < bufferToFill.numSamples; ++i)
                 {
@@ -1335,10 +1516,10 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // Uses startSample offset so the scan covers exactly the region JUCE filled.
     {
         float peakL = 0.0f, peakR = 0.0f;
-        const int nCh = bufferToFill.buffer->getNumChannels();
-        auto* dataL = bufferToFill.buffer->getReadPointer(0, bufferToFill.startSample);
+        const int nCh = outputBuffer.getNumChannels();
+        auto* dataL = outputBuffer.getReadPointer(0);
         auto* dataR = nCh > 1
-                    ? bufferToFill.buffer->getReadPointer(1, bufferToFill.startSample)
+                    ? outputBuffer.getReadPointer(1)
                     : dataL;
         for (int i = 0; i < bufferToFill.numSamples; ++i)
         {
@@ -1358,12 +1539,12 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     {
         const int n = juce::jmin(bufferToFill.numSamples, 2048);
         float monoBuf[2048];
-        const int nCh = bufferToFill.buffer->getNumChannels();
-        auto* left = bufferToFill.buffer->getReadPointer(0, bufferToFill.startSample);
+        const int nCh = outputBuffer.getNumChannels();
+        auto* left = outputBuffer.getReadPointer(0);
 
         if (nCh > 1)
         {
-            auto* right = bufferToFill.buffer->getReadPointer(1, bufferToFill.startSample);
+            auto* right = outputBuffer.getReadPointer(1);
             for (int i = 0; i < n; ++i)
                 monoBuf[i] = (left[i] + right[i]) * 0.5f;
         }
@@ -1912,10 +2093,12 @@ void MainComponent::updateDeviceInfo()
         if (auto* currentDevice = deviceManager.getCurrentAudioDevice())
         {
             // One compact line: this label now lives in the top bar.
+            auto activeInputs  = currentDevice->getActiveInputChannels();
             auto activeOutputs = currentDevice->getActiveOutputChannels();
             info << currentDevice->getName()
                  << "  \u00B7  " << juce::String (currentDevice->getCurrentSampleRate() / 1000.0, 1) << " kHz"
                  << "  \u00B7  " << juce::String (currentDevice->getCurrentBufferSizeSamples()) << " smp"
+                 << "  \u00B7  " << juce::String (activeInputs.countNumberOfSetBits()) << " in"
                  << "  \u00B7  " << juce::String (activeOutputs.countNumberOfSetBits()) << " out";
         }
         else
@@ -2298,17 +2481,6 @@ void MainComponent::handleIncomingMidiMessage(juce::MidiInput* source, const juc
             {
                 juce::MessageManager::callAsync([this, flashPad]()
                     { padGrid.triggerStart(flashPad); });
-
-                // Capture MIDI note-on events for quantized recording only.
-                // Skipped when recQuantInBeats == 0 ("None") — raw recording needs no events,
-                // and the push_back (plus any reallocation) must not run on the MIDI callback thread.
-                if (recIsActive.load(std::memory_order_acquire)
-                    && flashPad != recTargetPad
-                    && recQuantInBeats > 0.0)
-                {
-                    const double beatNow = recSongBeatPos.load(std::memory_order_acquire);
-                    recEvents.push_back({ flashPad, beatNow });
-                }
             }
             else if (message.isNoteOff())
                 juce::MessageManager::callAsync([this, flashPad]()
@@ -5662,16 +5834,13 @@ void MainComponent::performPanicReset()
         resetButton.repaint();
     });
 
-    // 0. Stop any active recording, waiting state, standalone metro, pattern playback
-    recIsActive.store        (false, std::memory_order_relaxed);
-    recWaitForBeat.store     (false, std::memory_order_relaxed);
-    recMetronomeOn.store     (false, std::memory_order_relaxed);
+    // 0. Stop any active input capture, standalone metro, and seq click.
+    if (inputRecordActive.load (std::memory_order_relaxed))
+        cancelInputRecording();
     metronomeStandalone.store(false, std::memory_order_relaxed);
     recSongBeatPos.store     (0.0,   std::memory_order_relaxed);
     recLastBeat = -1;
     sampleCard.setRecordingActive (false);
-    patternPlayTimer.stopTimer();
-    recPatternPlaying = false;
 
     // 1. Silence audio thread immediately — it will bail on the next block
     pad().muteOutput.store(true);
@@ -6647,73 +6816,151 @@ void MainComponent::resetSliceAction ()
 }
 
 //==============================================================================
-// Recording engine implementations
+// Rec tab input recorder
 
-void MainComponent::beginRecording (double bpm, double quantInBeats,
-                                    bool metronomeOn, int targetPadIndex, bool overdub)
+bool MainComponent::isInputSourceAvailable (int sourceId, juce::String* reason)
 {
+    const auto* src = JaibaInput::find (sourceId);
+    if (src == nullptr)
+    {
+        if (reason != nullptr) *reason = "Unknown input source";
+        return false;
+    }
+
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr)
+    {
+        if (reason != nullptr) *reason = "No audio device open";
+        return false;
+    }
+
+    const auto activeInputs = device->getActiveInputChannels();
+    const int  maxInputs    = device->getInputChannelNames().size();
+
+    const auto channelAvailable = [&] (int phys)
+    {
+        return phys >= 0 && phys < maxInputs && activeInputs[phys];
+    };
+
+    if (! channelAvailable (src->channelA)
+        || (src->channelB >= 0 && ! channelAvailable (src->channelB)))
+    {
+        if (reason != nullptr)
+            *reason = "Input channel not enabled — select the sound-card inputs in Audio Device Settings";
+        return false;
+    }
+
+    return true;
+}
+
+void MainComponent::inputSourceChanged (int inputSourceId)
+{
+    recInputSource = JaibaInput::clampId (inputSourceId);
+
+    if (const auto* src = JaibaInput::find (recInputSource))
+    {
+        inputMonitorChL.store (src->channelA, std::memory_order_relaxed);
+        inputMonitorChR.store (src->channelB, std::memory_order_relaxed);
+    }
+
+    if (configManager != nullptr)
+        configManager->saveRecInputSource (recInputSource);
+}
+
+void MainComponent::inputGainChanged (float gainDb)
+{
+    recInputGainDb = juce::jlimit (-24.0f, 24.0f, gainDb);
+    inputGainLinear.store (juce::Decibels::decibelsToGain (recInputGainDb),
+                           std::memory_order_relaxed);
+
+    if (configManager != nullptr)
+        configManager->saveRecInputGainDb (recInputGainDb);
+}
+
+
+
+void MainComponent::beginRecording (int inputSourceId, int targetPadIndex)
+{
+    // RecControlPanel disables Record as soon as it is clicked; reset that state
+    // first so a rejection or a cancelled drop-pad dialog leaves the tab usable.
+    sampleCard.setRecordingActive (false);
+
+    if (inputFinalizePending)
+    {
+        sampleCard.setRecStatus ("Saving previous take...");
+        sampleCard.showTrimToast ("Still saving the previous recording", true);
+        return;
+    }
+
     // Safety: recording only targets kit pads 1-16 (indices 0-15).
-    // G pad recording (indices 16+) is not supported.
     if (targetPadIndex < 0 || targetPadIndex >= 16)
     {
+        sampleCard.setRecStatus ("Invalid target pad");
         sampleCard.showTrimToast ("Recording targets kit pads 1-16 only", true);
         return;
     }
 
+    juce::String reason;
+    if (! isInputSourceAvailable (inputSourceId, &reason))
+    {
+        sampleCard.setRecStatus ("Input unavailable");
+        sampleCard.showTrimToast (reason, true);
+        return;
+    }
+
     // If the target pad already has a sample, go through the same drop-pad dialog
-    // flow before starting the recording.  The user can delete, rename, or keep the
-    // existing file; recording starts only if the pad is actually dropped.
-    if (!padManager.getSettings (targetPadIndex).sampleFilePath.isEmpty())
+    // flow before starting the recording.  Recording only starts if the pad is
+    // actually dropped (cancelling leaves the capture UI ready).
+    if (! padManager.getSettings (targetPadIndex).sampleFilePath.isEmpty())
     {
         dropTargetPadWithCallback (targetPadIndex,
-            [this, bpm, quantInBeats, metronomeOn, targetPadIndex, overdub]()
+            [this, inputSourceId, targetPadIndex]()
             {
-                proceedWithRecording (bpm, quantInBeats, metronomeOn, targetPadIndex, overdub);
+                proceedWithRecording (inputSourceId, targetPadIndex);
             });
         return;
     }
 
-    proceedWithRecording (bpm, quantInBeats, metronomeOn, targetPadIndex, overdub);
+    proceedWithRecording (inputSourceId, targetPadIndex);
 }
 
-void MainComponent::proceedWithRecording (double bpm, double quantInBeats,
-                                          bool metronomeOn, int targetPadIndex, bool overdub)
+void MainComponent::proceedWithRecording (int inputSourceId, int targetPadIndex)
 {
-    printf ("[REC] beginRecording  bpm=%.1f  quant=%.4f  metro=%d  target=Pad%d\n",
-            bpm, quantInBeats, (int)metronomeOn, targetPadIndex + 1);
-
-    // Stop any running pattern playback / previous capture
-    patternPlayTimer.stopTimer();
-    recPatternPlaying = false;
-    if (liveRenderActive.load (std::memory_order_relaxed))
+    const auto* src = JaibaInput::find (inputSourceId);
+    if (src == nullptr)
     {
-        liveRenderActive.store (false, std::memory_order_seq_cst);
-        auto* old = liveRenderWriter.exchange (nullptr, std::memory_order_seq_cst);
-        backgroundThreads.addJob ([old]() { delete old; });
+        sampleCard.setRecordingActive (false);
+        sampleCard.setRecStatus ("Input unavailable");
+        return;
     }
 
-    // Store message-thread params before arming audio thread
-    recTargetPad    = targetPadIndex;
-    recQuantInBeats = quantInBeats;
-    overdubMode     = overdub;
-    recBpmAtomic.store (bpm, std::memory_order_relaxed);
+    if (inputRecordActive.load (std::memory_order_relaxed))
+        cancelInputRecording();
 
-    if (overdub && !recQuantised.empty())
-        recEvents = recQuantised;
-    else
-        recEvents.clear();
+    auto* device = deviceManager.getCurrentAudioDevice();
+    const double outSR = (device != nullptr && device->getCurrentSampleRate() > 0.0)
+                             ? device->getCurrentSampleRate()
+                             : pad().getSampleRate();
+    if (outSR <= 0.0)
+    {
+        sampleCard.setRecordingActive (false);
+        sampleCard.setRecStatus ("Audio device not ready");
+        sampleCard.showTrimToast ("Audio device not ready", true);
+        return;
+    }
 
-    recSongBeatPos.store (0.0, std::memory_order_relaxed);
-    recLastBeat       = -1;
-    recMetroBeepLeft  = 0;
-    recMetroBeepPhase = 0.0;
+    recInputSource = src->id;
+    inputRecordChL.store (src->channelA, std::memory_order_relaxed);
+    inputRecordChR.store (src->channelB, std::memory_order_relaxed);
+    inputMonitorChL.store (src->channelA, std::memory_order_relaxed);
+    inputMonitorChR.store (src->channelB, std::memory_order_relaxed);
+    inputRecordTargetPad = targetPadIndex;
 
     // ── Save snapshot of target pad settings ──────────────────────────────────
     captureSampleCardToPadSettings (padManager.selectedPadIndex);
-    liveTargetSnap = padSettingsToSnapshot (padManager.getSettings (targetPadIndex));
-    liveTargetSnap.startPointSeconds = 0.0;
-    liveTargetSnap.endPointSeconds   = -1.0;
-    liveRenderTargetPad = targetPadIndex;
+    inputTargetSnap = padSettingsToSnapshot (padManager.getSettings (targetPadIndex));
+    inputTargetSnap.startPointSeconds = 0.0;
+    inputTargetSnap.endPointSeconds   = -1.0;
 
     // ── Choose output file path ───────────────────────────────────────────────
     {
@@ -6737,74 +6984,184 @@ void MainComponent::proceedWithRecording (double bpm, double quantInBeats,
 
         for (int suffix = 1; suffix < 1000; ++suffix)
         {
-            liveRenderOutputFile = outDir.getChildFile (
+            inputRecordOutputFile = outDir.getChildFile (
                 juce::String::formatted ("recording-%03d.wav", suffix));
-            if (!liveRenderOutputFile.existsAsFile()) break;
+            if (! inputRecordOutputFile.existsAsFile()) break;
         }
     }
 
-    // ── Open WAV writer — audio thread will stream into it ───────────────────
-    const double outSR = juce::jmax (44100.0, pad().getSampleRate());
+    // ── Open WAV writer — audio thread streams the selected input channels ────
+    const unsigned int numRecordChannels = (unsigned int) src->numChannels();
     juce::WavAudioFormat wavFmt;
-    auto* outStream = liveRenderOutputFile.createOutputStream().release();
+    auto* outStream = inputRecordOutputFile.createOutputStream().release();
     if (outStream == nullptr)
     {
-        printf ("[REC] Could not open output file: %s\n",
-                liveRenderOutputFile.getFullPathName().toRawUTF8());
+        sampleCard.setRecordingActive (false);
+        sampleCard.setRecStatus ("Could not open output file");
+        sampleCard.showTrimToast ("Could not open output file", true);
         return;
     }
-    auto* rawWriter = wavFmt.createWriterFor (outStream, outSR, 2u, 24, {}, 0);
-    if (rawWriter == nullptr) { delete outStream; return; }
 
-    if (!wavWriterThread.isThreadRunning())
+    auto* rawWriter = wavFmt.createWriterFor (outStream, outSR, numRecordChannels, 24, {}, 0);
+    if (rawWriter == nullptr)
+    {
+        delete outStream;
+        sampleCard.setRecordingActive (false);
+        sampleCard.setRecStatus ("Could not create WAV writer");
+        sampleCard.showTrimToast ("Could not create WAV writer", true);
+        return;
+    }
+
+    if (! wavWriterThread.isThreadRunning())
         wavWriterThread.startThread (juce::Thread::Priority::background);
 
     auto* threadedWriter = new juce::AudioFormatWriter::ThreadedWriter (
         rawWriter, wavWriterThread, 65536);
 
-    liveRenderWriter.store (threadedWriter, std::memory_order_release);
-    liveRenderActive.store (true,           std::memory_order_release);
+    inputRecordWriter.store (threadedWriter, std::memory_order_release);
+    inputRecordActive.store (true,           std::memory_order_release);
 
-    printf ("[REC] Capture started — output: %s  SR=%.0f\n",
-            liveRenderOutputFile.getFileName().toRawUTF8(), outSR);
+    printf ("[REC] Input capture started — %s  source=%s  ch=%u  SR=%.0f  target=Pad%d\n",
+            inputRecordOutputFile.getFileName().toRawUTF8(),
+            src->label, numRecordChannels, outSR, targetPadIndex + 1);
+    fflush (stdout);
 
-    // Arm metronome
-    recMetronomeOn.store (metronomeOn, std::memory_order_relaxed);
-    recBeatSampleOffset.store (0, std::memory_order_relaxed);
-
-    // If metronome is already running, wait for the next beat boundary before arming
-    // event recording.  The WAV capture is already open so the pre-roll is captured
-    // and later skipped via liveTargetSnap.startPointSeconds.
-    if (metronomeOn && (metronomeStandalone.load (std::memory_order_relaxed)
-                        || recSongBeatPos.load (std::memory_order_relaxed) > 0.0))
-    {
-        printf ("[REC] Metro running — waiting for next beat to arm recording\n");
-        recWaitForBeat.store (true, std::memory_order_seq_cst);
-        sampleCard.setRecStatus ("Waiting for beat...");
-    }
-    else
-    {
-        recIsActive.store (true, std::memory_order_seq_cst);
-        sampleCard.setRecordingActive (true, targetPadIndex);
-    }
+    sampleCard.setRecordingActive (true, targetPadIndex);
+    sampleCard.setRecStatus ("Recording " + juce::String (src->label)
+                             + " -> Pad " + juce::String (targetPadIndex + 1));
 }
 
 void MainComponent::endRecording()
 {
-    printf ("[REC] endRecording — %d raw events captured\n", (int)recEvents.size());
+    if (! inputRecordActive.exchange (false, std::memory_order_acq_rel))
+    {
+        sampleCard.setRecordingActive (false);
+        return;
+    }
 
-    recIsActive.store    (false, std::memory_order_relaxed);
-    recWaitForBeat.store (false, std::memory_order_relaxed);
-
-    // Keep standalone metronome running after recording stops.
-    if (!metronomeStandalone.load (std::memory_order_relaxed))
-        recMetronomeOn.store (false, std::memory_order_relaxed);
+    printf ("[REC] Input capture stopped\n");
+    fflush (stdout);
 
     sampleCard.setRecordingActive (false);
-    quantiseRecordedEvents();
+    sampleCard.setRecStatus ("Saving...");
+    finalizeInputRecording();
+}
 
-    // Stop capture and finalize — audio quantization applied if events were recorded
-    finalizeLiveRender();
+void MainComponent::cancelInputRecording()
+{
+    if (! inputRecordActive.exchange (false, std::memory_order_acq_rel))
+    {
+        sampleCard.setRecordingActive (false);
+        return;
+    }
+
+    auto* writer = inputRecordWriter.exchange (nullptr, std::memory_order_acq_rel);
+    const juce::File file = inputRecordOutputFile;
+    auto safeThis = juce::Component::SafePointer<MainComponent> (this);
+
+    // Wait briefly so the audio thread can finish an in-flight write before the
+    // writer is freed (same guard finalizeInputRecording() uses).
+    juce::Timer::callAfterDelay (80, [safeThis, writer, file]()
+    {
+        auto cleanup = [writer, file]() mutable
+        {
+            delete writer;
+            if (file.existsAsFile())
+                file.deleteFile();
+        };
+
+        if (safeThis == nullptr)
+        {
+            cleanup();
+            return;
+        }
+
+        safeThis.getComponent()->backgroundThreads.addJob (cleanup);
+    });
+
+    sampleCard.setRecordingActive (false);
+    sampleCard.setRecStatus ("Recording cancelled");
+    printf ("[REC] Input capture cancelled\n");
+    fflush (stdout);
+}
+
+void MainComponent::finalizeInputRecording()
+{
+    auto* writerToClose = inputRecordWriter.exchange (nullptr, std::memory_order_acq_rel);
+
+    const juce::File rawFile   = inputRecordOutputFile;
+    const int        targetPad = inputRecordTargetPad;
+    auto             targetSnap = inputTargetSnap;
+    inputFinalizePending = true;
+
+    auto safeThis = juce::Component::SafePointer<MainComponent> (this);
+
+    // Give the audio thread a moment to finish any in-flight write, then close
+    // the writer and load the take on the message thread.
+    juce::Timer::callAfterDelay (80, [safeThis, writerToClose, rawFile, targetPad, targetSnap]()
+    {
+        if (safeThis == nullptr)
+        {
+            delete writerToClose;
+            return;
+        }
+
+        auto* self = safeThis.getComponent();
+        self->backgroundThreads.addJob ([safeThis, writerToClose, rawFile, targetPad, targetSnap]()
+        {
+            delete writerToClose;
+
+            if (! rawFile.existsAsFile() || rawFile.getSize() < 200)
+            {
+                juce::MessageManager::callAsync ([safeThis]()
+                {
+                    if (safeThis == nullptr) return;
+                    auto* self = safeThis.getComponent();
+                    self->inputFinalizePending = false;
+                    self->sampleCard.setRecStatus ("Record failed");
+                    self->sampleCard.showTrimToast ("Record failed — no audio captured", true);
+                });
+                return;
+            }
+
+            juce::MessageManager::callAsync ([safeThis, rawFile, targetPad, targetSnap]()
+            {
+                if (safeThis == nullptr) return;
+                auto* self = safeThis.getComponent();
+
+                self->inputFinalizePending = false;
+
+                // Safety: only kit pads 0-15 are valid recording targets.
+                if (targetPad < 0 || targetPad >= 16)
+                    return;
+
+                self->captureSampleCardToPadSettings (self->padManager.selectedPadIndex);
+                self->saveOutgoingSampleState();
+
+                // Switch engine and visual grid selection to the target bank pad.
+                self->padSelectionSource = PadSelectionSource::Bank;
+                self->globalLoopColumn.clearSelection();
+                self->padManager.selectPad (targetPad);
+                self->padGrid.selectPadQuiet (targetPad);
+
+                // Reset folder navigation so Prev/Next browses the recorded file's folder.
+                self->currentFolder = rawFile.getParentDirectory();
+                {
+                    juce::ScopedWriteLock wlock (self->folderLock);
+                    self->folderAudioFiles.clear();
+                }
+                self->currentFileIndex = -1;
+
+                self->sampleCard.restoreZoomAndScroll (1.0, 0.0f);
+                self->loadSampleFileAsync (rawFile, /*autoPlay=*/true, /*resetZoom=*/true,
+                                           /*deferTransients=*/false, targetSnap);
+
+                self->padGrid.setPadSampleName (targetPad, rawFile.getFileName());
+                self->sampleCard.showTrimToast ("Recorded -> " + rawFile.getFileName(), false);
+                self->sampleCard.setRecStatus ("Recorded -> " + rawFile.getFileName());
+            });
+        });
+    });
 }
 
 void MainComponent::metronomeStandaloneChanged (bool on, double bpm)
@@ -6816,7 +7173,6 @@ void MainComponent::metronomeStandaloneChanged (bool on, double bpm)
 
     metronomeStandalone.store (on, std::memory_order_relaxed);
     recBpmAtomic.store (bpm, std::memory_order_relaxed);
-    recMetronomeOn.store (on, std::memory_order_relaxed);
 
     // Tempo belongs to the active sequence slot (session-global) now.
     if (std::abs (seqPattern.bpm - bpm) > 1e-6)
@@ -6832,12 +7188,8 @@ void MainComponent::metronomeStandaloneChanged (bool on, double bpm)
 
     if (!on)
     {
-        // Stop the beat clock only if not actively recording
-        if (!recIsActive.load (std::memory_order_relaxed))
-        {
-            recSongBeatPos.store (0.0, std::memory_order_relaxed);
-            recLastBeat = -1;
-        }
+        recSongBeatPos.store (0.0, std::memory_order_relaxed);
+        recLastBeat = -1;
     }
 }
 
@@ -6893,7 +7245,7 @@ double MainComponent::activeBankTempo() const
 // underneath it.
 void MainComponent::applyActiveTempo()
 {
-    if (recIsActive.load (std::memory_order_relaxed))
+    if (inputRecordActive.load (std::memory_order_relaxed))
         return;
 
     const double bpm = seqPattern.bpm;
@@ -6917,7 +7269,7 @@ void MainComponent::refreshSeqTempoUI()
         names.add (s.name);
 
     const int  group  = gjmManager.banks[gjmManager.activeBank].tempoGroup;
-    const bool locked = recIsActive.load (std::memory_order_relaxed);
+    const bool locked = inputRecordActive.load (std::memory_order_relaxed);
 
     sampleCard.setSeqTempoInfo (names, group, locked);
 }
@@ -7706,9 +8058,7 @@ void MainComponent::startSequencer()
 
     // With sync on and the click already running, drop the pattern in on the next
     // beat rather than starting mid-click (the audio thread completes the start).
-    const bool clickRunning = metronomeStandalone.load (std::memory_order_relaxed)
-                           && ! recIsActive.load    (std::memory_order_relaxed)
-                           && ! recWaitForBeat.load (std::memory_order_relaxed);
+    const bool clickRunning = metronomeStandalone.load (std::memory_order_relaxed);
 
     if (syncClickToSeq.load (std::memory_order_relaxed) && clickRunning)
     {
@@ -8389,310 +8739,6 @@ void MainComponent::setSeqMasterVolume (float volume)
     markSessionDirty();
 }
 
-void MainComponent::playbackQuantisedEvents()
-{
-    printf ("[REC] playbackQuantisedEvents — %d events\n", (int)recQuantised.size());
-    fflush (stdout);
-
-    if (recQuantised.empty())
-    {
-        printf ("[REC] Pattern is empty — nothing to play\n");
-        fflush (stdout);
-        return;
-    }
-
-    recPatternPlaying   = true;
-    recPatternStartMs   = juce::Time::currentTimeMillis();
-    recPatternIdx       = 0;
-    patternPlayTimer.startTimer (10);  // 10ms resolution
-}
-
-void MainComponent::quantiseRecordedEvents()
-{
-    recQuantised.clear();
-    if (recEvents.empty()) return;
-    if (recQuantInBeats <= 0.0) return;  // "None" — skip quantization entirely
-
-    std::sort (recEvents.begin(), recEvents.end(),
-               [](const RecordedEvent& a, const RecordedEvent& b) { return a.beatTime < b.beatTime; });
-
-    const double grid = recQuantInBeats;
-    for (const auto& ev : recEvents)
-    {
-        const double snapped = std::round (ev.beatTime / grid) * grid;
-
-        const bool duplicate = std::any_of (recQuantised.begin(), recQuantised.end(),
-            [&](const RecordedEvent& q)
-            { return q.padIndex == ev.padIndex && std::abs (q.beatTime - snapped) < 0.001; });
-
-        if (!duplicate)
-            recQuantised.push_back ({ ev.padIndex, snapped });
-    }
-
-    std::sort (recQuantised.begin(), recQuantised.end(),
-               [](const RecordedEvent& a, const RecordedEvent& b) { return a.beatTime < b.beatTime; });
-
-    printf ("[REC] Quantised %d raw events -> %d unique events\n",
-            (int)recEvents.size(), (int)recQuantised.size());
-    for (const auto& ev : recQuantised)
-        printf ("[REC]   pad=%d  beat=%.3f\n", ev.padIndex + 1, ev.beatTime);
-    fflush (stdout);
-}
-
-
-void MainComponent::finalizeLiveRender()
-{
-    // Tell audio thread to stop writing immediately
-    liveRenderActive.store (false, std::memory_order_seq_cst);
-    auto* writerToClose = liveRenderWriter.exchange (nullptr, std::memory_order_seq_cst);
-
-    // Capture quantization data by value so the background job can use them safely
-    const juce::File rawFile      = liveRenderOutputFile;
-    const int        targetPad    = liveRenderTargetPad;
-    auto             targetSnap   = liveTargetSnap;
-    const double     bpm          = recBpmAtomic.load (std::memory_order_relaxed);
-    const double     quantInBeats = recQuantInBeats;
-
-    // Pre-roll offset: WAV samples captured before beat 0 (non-zero when quantized
-    // start was used).  Set as startPointSeconds so the pad skips the silence.
-    const int64_t prerollSamples = recBeatSampleOffset.load (std::memory_order_relaxed);
-    const double  outSR          = juce::jmax (44100.0, pad().getSampleRate());
-    if (prerollSamples > 0)
-    {
-        targetSnap.startPointSeconds = (double)prerollSamples / outSR;
-        printf ("[REC] Pre-roll: %lld samples = %.3f s — skipping via startPoint\n",
-                (long long)prerollSamples, targetSnap.startPointSeconds);
-    }
-
-    // Build 1:1 quantized positions from the raw events (no dedup — audio quantization
-    // needs each raw event to map directly to its snapped counterpart).
-    // When quantInBeats == 0.0 ("None"), skip this entirely and load the raw file.
-    auto rawEvents   = std::make_shared<std::vector<RecordedEvent>> (recEvents);
-    auto quantEvents = std::make_shared<std::vector<RecordedEvent>>();
-    if (quantInBeats > 0.0)
-    {
-        quantEvents->reserve (rawEvents->size());
-        for (const auto& ev : *rawEvents)
-            quantEvents->push_back ({ ev.padIndex,
-                                      std::round (ev.beatTime / quantInBeats) * quantInBeats });
-    }
-
-    // Wait 80ms so the audio thread can finish any in-flight write() call,
-    // then close the writer and (optionally) quantize on a background thread.
-    juce::Timer::callAfterDelay (80, [this, writerToClose, rawFile, targetPad,
-                                      targetSnap, bpm, quantInBeats,
-                                      rawEvents, quantEvents]()
-    {
-        backgroundThreads.addJob ([this, writerToClose, rawFile, targetPad,
-                                   targetSnap, bpm, quantInBeats,
-                                   rawEvents, quantEvents]()
-        {
-            // 1. Flush + close the raw WAV capture
-            delete writerToClose;
-
-            if (!rawFile.existsAsFile() || rawFile.getSize() < 200)
-            {
-                juce::MessageManager::callAsync ([this]()
-                {
-                    sampleCard.showTrimToast ("Record failed — no audio captured", false);
-                });
-                return;
-            }
-
-            // 2. Apply audio quantization if we have events to work with
-            juce::File finalFile = rawFile;
-
-            const bool hasEvents = !rawEvents->empty();
-            const bool needsShift = [&]() -> bool {
-                if (!hasEvents || quantEvents->empty()) return false;
-                if (quantInBeats <= 0.0) return false;  // "None" — always use raw
-                const double bps = bpm / 60.0;
-                for (size_t i = 0; i < rawEvents->size(); ++i)
-                {
-                    const double diff = std::abs ((*quantEvents)[i].beatTime
-                                                  - (*rawEvents)[i].beatTime);
-                    if (diff * bps > 0.0015)  // > ~66 samples @ 44.1kHz
-                        return true;
-                }
-                return false;
-            }();
-
-            if (needsShift)
-            {
-                printf ("[REC] Applying audio quantization — %d events  bpm=%.1f  grid=%.4f\n",
-                        (int)rawEvents->size(), bpm, quantInBeats);
-
-                // Read raw WAV into a buffer
-                std::unique_ptr<juce::AudioFormatReader> reader (
-                    formatManager.createReaderFor (rawFile));
-
-                if (reader != nullptr)
-                {
-                    const int   totalSamples = (int)reader->lengthInSamples;
-                    const int   numCh        = (int)reader->numChannels;
-                    const double sr          = reader->sampleRate;
-                    const double bps         = bpm / 60.0;
-                    const int    kFade       = juce::jmin (512, (int)(0.008 * sr));
-
-                    juce::AudioBuffer<float> raw (numCh, totalSamples);
-                    reader->read (&raw, 0, totalSamples, 0, true, true);
-                    reader.reset();
-
-                    juce::AudioBuffer<float> output (numCh, totalSamples);
-                    output.clear();
-
-                    const int n = (int)juce::jmin (rawEvents->size(), quantEvents->size());
-                    for (int i = 0; i < n; ++i)
-                    {
-                        const int rawStart  = (int)((*rawEvents)[i].beatTime  / bps * sr);
-                        const int quantStart = (int)((*quantEvents)[i].beatTime / bps * sr);
-                        const int rawEnd    = (i < n - 1)
-                            ? (int)((*rawEvents)[i + 1].beatTime / bps * sr)
-                            : totalSamples;
-                        const int sliceLen  = juce::jmax (0, rawEnd - rawStart);
-
-                        for (int s = 0; s < sliceLen; ++s)
-                        {
-                            const int inPos  = rawStart  + s;
-                            const int outPos = quantStart + s;
-                            if (inPos < 0 || inPos >= totalSamples) continue;
-                            if (outPos < 0 || outPos >= totalSamples) continue;
-                            const float fade = (s < kFade) ? (float)s / (float)kFade : 1.0f;
-                            for (int ch = 0; ch < numCh; ++ch)
-                                output.getWritePointer (ch)[outPos] =
-                                    raw.getReadPointer (ch)[inPos] * fade;
-                        }
-                    }
-
-                    // Write quantized WAV alongside the raw one
-                    juce::File qFile = rawFile.getSiblingFile (
-                        rawFile.getFileNameWithoutExtension() + "-q.wav");
-
-                    juce::WavAudioFormat wavFmt;
-                    auto* oStream = qFile.createOutputStream().release();
-                    auto* writer  = (oStream != nullptr)
-                        ? wavFmt.createWriterFor (oStream, sr, (unsigned int)numCh, 24, {}, 0)
-                        : nullptr;
-
-                    if (writer != nullptr)
-                    {
-                        std::unique_ptr<juce::AudioFormatWriter> wr (writer);
-                        wr->writeFromAudioSampleBuffer (output, 0, totalSamples);
-                        wr.reset();
-                        finalFile = qFile;
-                        printf ("[REC] Quantized WAV: %s\n",
-                                qFile.getFileName().toRawUTF8());
-                    }
-                    else if (oStream != nullptr)
-                    {
-                        delete oStream;
-                        printf ("[REC] Could not create quantized WAV writer\n");
-                    }
-                }
-            }
-
-            // 3. Load result to target pad on message thread
-            juce::MessageManager::callAsync ([this, finalFile, targetPad,
-                                              targetSnap]()
-            {
-                // Safety: only kit pads 0-15 are valid recording targets.
-                if (targetPad < 0 || targetPad >= 16)
-                {
-                    printf ("[REC] Invalid target pad %d — aborting finalize\n", targetPad);
-                    return;
-                }
-
-                captureSampleCardToPadSettings (padManager.selectedPadIndex);
-                saveOutgoingSampleState();
-
-                // Switch engine and visual grid selection to the target bank pad.
-                padSelectionSource = PadSelectionSource::Bank;
-                globalLoopColumn.clearSelection();
-                padManager.selectPad (targetPad);
-                padGrid.selectPadQuiet (targetPad);
-
-                // Reset folder navigation so Prev/Next browses the recorded file's folder.
-                currentFolder = finalFile.getParentDirectory();
-                {
-                    juce::ScopedWriteLock wlock (folderLock);
-                    folderAudioFiles.clear();
-                }
-                currentFileIndex = -1;
-
-                sampleCard.restoreZoomAndScroll (1.0, 0.0f);
-                loadSampleFileAsync (finalFile, /*autoPlay=*/true, /*resetZoom=*/true,
-                                     /*deferTransients=*/false, targetSnap);
-
-                padGrid.setPadSampleName (targetPad, finalFile.getFileName());
-                sampleCard.showTrimToast ("Recorded -> " + finalFile.getFileName(), false);
-            });
-        });
-    });
-}
-
-void MainComponent::tickPatternPlayback()
-{
-    if (!recPatternPlaying || recQuantised.empty())
-    {
-        patternPlayTimer.stopTimer();
-        recPatternPlaying = false;
-        return;
-    }
-
-    const double elapsedSec   = (double)(juce::Time::currentTimeMillis() - recPatternStartMs) / 1000.0;
-    const double elapsedBeats = elapsedSec * (recBpmAtomic.load() / 60.0);
-
-    while (recPatternIdx < (int)recQuantised.size())
-    {
-        const double evBeat = recQuantised[recPatternIdx].beatTime;
-        if (evBeat > elapsedBeats) break;
-
-        const int padIdx = recQuantised[recPatternIdx].padIndex;
-        if (padManager.hasEngine (padIdx))
-        {
-            const int note = padManager.getSettings (padIdx).midiNote;
-            padManager.getEngine (padIdx).getSynthesiser().noteOn (1, note, 0.8f);
-            juce::Timer::callAfterDelay (500, [this, padIdx, note]()
-            {
-                if (padManager.hasEngine (padIdx))
-                    padManager.getEngine (padIdx).getSynthesiser().noteOff (1, note, 0.0f, true);
-            });
-            printf ("[REC] Pattern: pad=%d  beat=%.3f\n", padIdx + 1, evBeat);
-            fflush (stdout);
-        }
-        ++recPatternIdx;
-    }
-
-    if (recPatternIdx >= (int)recQuantised.size())
-    {
-        patternPlayTimer.stopTimer();
-        recPatternPlaying = false;
-        printf ("[REC] Pattern playback complete\n");
-    }
-}
-
-//==============================================================================
-// Pattern persistence Listener overrides
-
-void MainComponent::savePattern()
-{
-    saveCurrentPattern();
-}
-
-void MainComponent::loadPattern()
-{
-    loadPatternFromPad();
-}
-
-void MainComponent::clearPattern()
-{
-    recEvents.clear();
-    recQuantised.clear();
-    sampleCard.setRecStatus ("Pattern cleared");
-    printf ("[REC] Pattern cleared\n");
-    fflush (stdout);
-}
-
 void MainComponent::executeDropPad(int padIdx)
 {
     // Flush current pad state before any changes.
@@ -8746,13 +8792,10 @@ void MainComponent::executeDropPad(int padIdx)
 
 void MainComponent::dropTargetPadWithCallback (int padIndex, std::function<void()> onDropComplete)
 {
-    // Stop any active recording first.
-    if (recIsActive.load (std::memory_order_relaxed))
-    {
-        recIsActive.store    (false, std::memory_order_relaxed);
-        recMetronomeOn.store (false, std::memory_order_relaxed);
-        sampleCard.setRecordingActive (false);
-    }
+    // Stop any active input capture first (the take is discarded when the user
+    // explicitly drops the target pad).
+    if (inputRecordActive.load (std::memory_order_relaxed))
+        cancelInputRecording();
 
     const int padIdx = padIndex;
     auto& settings   = padManager.getSettings (padIdx);
@@ -8967,94 +9010,6 @@ void MainComponent::dropTargetPadWithCallback (int padIndex, std::function<void(
 void MainComponent::dropTargetPad (int padIndex)
 {
     dropTargetPadWithCallback (padIndex, {});
-}
-
-//==============================================================================
-// Pattern persistence helpers
-
-void MainComponent::saveCurrentPattern()
-{
-    if (recQuantised.empty())
-    {
-        sampleCard.setRecStatus ("Nothing to save — record first");
-        return;
-    }
-
-    // Prompt for a name using a modal AlertWindow
-    auto* dialog = new juce::AlertWindow ("Save Pattern",
-                                          "Enter a name for this pattern:",
-                                          juce::AlertWindow::NoIcon);
-    dialog->addTextEditor ("name", "Pattern 1", "Name:");
-    dialog->addButton ("Save",   1, juce::KeyPress (juce::KeyPress::returnKey));
-    dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
-    // Capture everything by value — dialog lives until the callback fires.
-    const int targetPad = recTargetPad;
-    std::vector<RecordedEvent> snap = recQuantised;
-
-    dialog->enterModalState (true,
-        juce::ModalCallbackFunction::create ([this, dialog, targetPad, snap](int result)
-        {
-            if (result == 1)
-            {
-                juce::String name = dialog->getTextEditorContents ("name").trim();
-                if (name.isEmpty()) name = "Pattern";
-
-                // Convert RecordedEvent → PatternEvent and store in PadSettings
-                std::vector<PatternEvent> events;
-                events.reserve (snap.size());
-                for (auto& ev : snap)
-                    events.push_back ({ ev.padIndex, ev.beatTime });
-
-                padManager.getSettings (targetPad).addPattern (name, events);
-
-                // Persist to the currently loaded kit file if one is active
-                if (currentKitFile.existsAsFile())
-                    saveKitToFile (currentKitFile);
-
-                sampleCard.setRecStatus ("Saved: " + name
-                    + " (" + juce::String ((int)events.size()) + " events)");
-                printf ("[REC] Pattern saved: '%s'  target pad=%d\n", name.toRawUTF8(), targetPad + 1);
-                fflush (stdout);
-            }
-            delete dialog;
-        }), true);
-}
-
-void MainComponent::loadPatternFromPad()
-{
-    const auto& settings = padManager.getSettings (recTargetPad);
-    const juce::StringArray names = settings.getPatternNames();
-
-    if (names.isEmpty())
-    {
-        sampleCard.setRecStatus ("No patterns saved for pad " + juce::String (recTargetPad));
-        return;
-    }
-
-    juce::PopupMenu menu;
-    for (int i = 0; i < names.size(); ++i)
-        menu.addItem (i + 1, names[i]);
-
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sampleCard),
-        [this, names](int result)
-        {
-            if (result > 0 && result <= names.size())
-            {
-                const juce::String name = names[result - 1];
-                const auto events = padManager.getSettings (recTargetPad).getPattern (name);
-
-                recQuantised.clear();
-                recQuantised.reserve (events.size());
-                for (auto& e : events)
-                    recQuantised.push_back ({ e.padIndex, e.beatTime });
-
-                sampleCard.setRecStatus ("Loaded: " + name
-                    + " (" + juce::String ((int)recQuantised.size()) + " events)");
-                printf ("[REC] Pattern loaded: '%s'\n", name.toRawUTF8());
-                fflush (stdout);
-            }
-        });
 }
 
 bool MainComponent::keyPressed(const juce::KeyPress& key)
@@ -9377,6 +9332,11 @@ void MainComponent::saveCurrentSampleState()
 void MainComponent::selectGlobalPad (int slotIdx)
 {
     if (slotIdx < 0 || slotIdx >= PadManager::kNumGlobalPads) return;
+
+    // Selecting a G pad switches the Rec tab into transfer mode, which has no
+    // Stop button — cancel any active input capture first.
+    if (inputRecordActive.load (std::memory_order_relaxed))
+        cancelInputRecording();
 
     // Save outgoing state before switching source.
     captureSampleCardToPadSettings (padManager.selectedPadIndex);

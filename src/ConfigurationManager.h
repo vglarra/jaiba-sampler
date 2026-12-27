@@ -345,6 +345,32 @@ public:
         return propertiesFile->getValue("audioDeviceStateXml", "");
     }
 
+    // Rec tab input source (index into JaibaInput::kSources).  Rare user action,
+    // so flush immediately; see InputRecorder.h for the channel mapping.
+    void saveRecInputSource(int sourceId)
+    {
+        propertiesFile->setValue("recInputSource", sourceId);
+        flush();
+    }
+
+    int getRecInputSource()
+    {
+        return propertiesFile->getIntValue("recInputSource", 0);
+    }
+
+    // Rec tab input gain in dB (−24…+24, default 0).  Applied digitally before
+    // the meter and the recorded WAV.
+    void saveRecInputGainDb(float gainDb)
+    {
+        propertiesFile->setValue("recInputGainDb", (double) gainDb);
+        flush();
+    }
+
+    float getRecInputGainDb()
+    {
+        return (float) propertiesFile->getDoubleValue("recInputGainDb", 0.0);
+    }
+
     int getMidiNote()
     {
         return propertiesFile->getIntValue("midiNote", 60);

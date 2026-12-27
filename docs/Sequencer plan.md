@@ -18,7 +18,7 @@ A new **Seq** tab on the SampleCard that hosts a per-kit step sequencer.
 | **D3** | MIDI rows | **Removed.** No MIDI tracks, no MIDI output subsystem. |
 | **D4** | Tempo | **Session tempo sources** (§8): the session owns a list of named tempos and each bank points at one. Every bank on the default = one global tempo; a group of banks on the same named tempo = a song. Click volume is bank-level. |
 | **D5** | Free / no-snap | Live-record unquantised + shift-drag arbitrary placement. |
-| **D6** | Legacy pattern recorder | Keep the data code, **disable the UI**, repurpose the Rec tab later for sound-card input recording. |
+| **D6** | Legacy pattern recorder | **Done** — old pattern UI/engine removed; Rec tab repurposed for sound-card input recording; pattern `.jai` parse/serialise code kept for compatibility. See `docs/REC_TAB_INPUT_RECORDING.md`. |
 | **D7** | Sound ownership | **Self-contained tracks.** Each track stores its own sample path + settings and plays through its own resident engine — independent of the live pads and of the active bank. |
 | **D8** | Track mixing | **Per-track volume fader**, always live and adjustable after recording. |
 | **D9** | Songs | Each tempo source is a **named, portable song**. Names are free-form; new ones default to **"Song 1"**, "Song 2", … (§8). |
@@ -341,9 +341,13 @@ Bank-level (confirmed): `SeqPattern::clickVolume`. The per-pad `metVol` stays in
 
 ## 9. Legacy pattern recorder (D6)
 
-- The **pattern/MIDI-event** half is not reusable (different timing model, no velocity, per-pad storage) — but it **is serialised into existing `.jai` kits**, so deleting it would silently drop saved patterns. **Disable/hide the Rec-tab pattern UI, keep the parse/serialise code**, mark it legacy, remove later in a deliberate commit.
-- The **audio-capture** half is reusable for future input recording (`ThreadedWriter`, writer thread, file naming, trim). Today it taps the **master output**; input recording means switching the source to `AudioDeviceManager` input channels.
-- **Don't remove — disable now, repurpose later.**
+**Done.** The Rec tab now captures sound-card input channels (Mic 1, Mic 2,
+RCA 3-4 / 5-6 / 7-8) into a WAV and loads it into the target pad. The old
+pattern/MIDI-event recorder UI and engine (pad-hit capture, beat arming,
+quantization, overdub, pattern playback/save/load) were removed; the
+`PatternEvent` / `PadSettings::savedPatterns` parse/serialise code is kept so
+existing `.jai` kits still round-trip. Details and the Delta 1010LT channel map
+are in `docs/REC_TAB_INPUT_RECORDING.md`.
 
 ---
 

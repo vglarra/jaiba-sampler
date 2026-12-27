@@ -27,6 +27,8 @@ target_sources(JaibaSampler
         src/UIComponents.h
         src/ConfigurationManager.h
         src/MidiActivityLight.h
+        src/InputRecorder.h
+        src/InputMeter.h
         src/Sequencer.h
         src/SequencerGrid.h
         src/SequencerEngine.h

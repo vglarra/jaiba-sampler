@@ -11,6 +11,8 @@
 #include "PadSettings.h"
 #include "WaveformPeakBin.h"
 #include "SequencerGrid.h"
+#include "InputRecorder.h"
+#include "InputMeter.h"
 
 // Forward declaration — EQDisplay is defined after WaveformViewport, before SampleCard.
 class EQDisplay;
@@ -2445,7 +2447,10 @@ juce::TextButton::ConnectedOnRight);
         const bool seqTabActive = (activeTab == 4);
         // The ADSR tab gives its knobs more room by shrinking the waveform,
         // EQ splits 50/50, the Seq tab hides the waveform entirely.
-        const int nonWaveOverhead = ((activeTab == 0 || activeTab == 1) ? 258 : 206) + editBannerH;
+        // Rec tab has three control rows (source/transport, metro/tap, meter/gain),
+        // so it reserves a little more height than the old single-extra-row layout.
+        const int nonWaveOverhead = ((activeTab == 0 || activeTab == 1) ? 258
+                                      : (activeTab == 3 ? 230 : 206)) + editBannerH;
 
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
@@ -3547,22 +3552,19 @@ juce::TextButton::ConnectedOnRight);
         virtual void padGainChanged(float gain) = 0;
         // Called when the per-pad pan slider changes (-1 .. +1).
         virtual void panChanged(float pan) = 0;
-        // Rec tab — called when the user hits Record, Stop, or Playback in the Rec tab.
-        // quantInBeats: 0.25=1/4, 0.125=1/8, 0.0625=1/16, 0.03125=1/32,
-        //               1.0/6.0=1/8 triplet, 1.0/12.0=1/16 triplet
-        // overdub=true: merge new events with the existing quantised pattern.
-        virtual void beginRecording(double bpm, double quantInBeats,
-                                    bool metronomeOn, int targetPadIndex, bool overdub) = 0;
+        // Rec tab — capture the selected sound-card input into a WAV and load
+        // the finished take into targetPadIndex.
+        virtual void beginRecording(int inputSourceId, int targetPadIndex) = 0;
         virtual void endRecording() = 0;
-        virtual void playbackQuantisedEvents() = 0;
+        // Rec tab source selector changed (MainComponent persists it).
+        virtual void inputSourceChanged(int inputSourceId) = 0;
+        // Rec tab input gain changed (dB, −24…+24).
+        virtual void inputGainChanged(float gainDb) = 0;
         // Standalone metronome toggle — independent of recording.
         virtual void metronomeStandaloneChanged(bool on, double bpm) = 0;
         // Metronome volume — 0.0 (silent) to 1.0 (full).
         virtual void metronomeVolumeChanged(float vol) = 0;
-        // Pattern persistence — save/load/clear the current quantised pattern on the target pad.
-        virtual void savePattern() = 0;
-        virtual void loadPattern() = 0;
-        virtual void clearPattern() = 0;
+        // Drop/clear a kit pad (also used by G-pad transfer mode).
         virtual void dropTargetPad(int padIndex) = 0;
     };
     
@@ -5541,6 +5543,73 @@ void adjustPitchUp()
     public:
         explicit RecControlPanel(SampleCard& o) : owner(o)
         {
+            // ----- Input source -----
+            // Delta 1010LT: XLR inputs 1-2 (mic/line), RCA line inputs 3-8.
+            sourceLabel.setText("Source", juce::dontSendNotification);
+            sourceLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            sourceLabel.setFont(juce::Font(11.0f));
+            sourceLabel.setJustificationType(juce::Justification::centredLeft);
+            addAndMakeVisible(sourceLabel);
+
+            for (int i = 0; i < JaibaInput::kNumSources; ++i)
+                sourceCombo.addItem(JaibaInput::kSources[i].label, JaibaInput::kSources[i].id + 1);
+            sourceCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF2A2A2A));
+            sourceCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFCECECE));
+            sourceCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0xFF4A4A4A));
+            sourceCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFFCECECE));
+            sourceCombo.setSelectedId(currentSourceId + 1, juce::dontSendNotification);
+            sourceCombo.setTooltip("Sound-card input: pick a stereo pair or an "
+                                   "individual mono channel (mic = XLR 1-2, RCA = line 3-8)");
+            sourceCombo.onChange = [this]
+            {
+                const int id = getInputSource();
+                if (id == currentSourceId)
+                    return;
+
+                currentSourceId = id;
+                setStatus("Source: " + sourceCombo.getText());
+                owner.listeners.call([id](Listener& l) { l.inputSourceChanged(id); });
+            };
+            addAndMakeVisible(sourceCombo);
+
+            // ----- Input dB meter + gain (row 3) -----
+            meterLabel.setText("Input", juce::dontSendNotification);
+            meterLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            meterLabel.setFont(juce::Font(11.0f));
+            meterLabel.setJustificationType(juce::Justification::centredLeft);
+            addAndMakeVisible(meterLabel);
+
+            addAndMakeVisible(inputMeter);
+
+            gainLabel.setText("Gain", juce::dontSendNotification);
+            gainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            gainLabel.setFont(juce::Font(11.0f));
+            gainLabel.setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(gainLabel);
+
+            gainSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+            gainSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            gainSlider.setRange(-24.0, 24.0, 0.5);
+            gainSlider.setValue(0.0, juce::dontSendNotification);
+            gainSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF3A3A3A));
+            gainSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFFC97A2B));
+            gainSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFCECECE));
+            gainSlider.setTooltip("Input gain (digital trim, -24 to +24 dB) applied "
+                                  "before the meter and recording");
+            gainSlider.onValueChange = [this]
+            {
+                const float db = (float) gainSlider.getValue();
+                updateGainValueLabel(db);
+                owner.listeners.call([db](Listener& l) { l.inputGainChanged(db); });
+            };
+            addAndMakeVisible(gainSlider);
+
+            gainValueLabel.setText("0.0 dB", juce::dontSendNotification);
+            gainValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            gainValueLabel.setFont(juce::Font(11.0f, juce::Font::bold));
+            gainValueLabel.setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(gainValueLabel);
+
             // ----- Tap Tempo -----
             tapButton.setButtonText("Tap");
             tapButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A3A00));
@@ -5655,29 +5724,28 @@ void adjustPitchUp()
             transferButton.setVisible(false);
             addAndMakeVisible(transferButton);
 
-            // ----- Overdub toggle (unwired — feature disabled for latency focus) -----
-            overdubButton.setButtonText("Overdub");
-            overdubButton.setClickingTogglesState(false);  // cannot be toggled
-            overdubButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF3A3A3A));
-            overdubButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF555555));
-            addAndMakeVisible(overdubButton);
-
             // ----- Record -----
             recordButton.setButtonText("Record");
             recordButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF8B0000));
             recordButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+            recordButton.setTooltip("Record the selected sound-card input into the target pad");
             recordButton.onClick = [this]
             {
-                const double bpm        = currentBpm;
-                const double quantBeats = 0.0;  // no quantization
-                const bool   metro      = metronomeButton.getToggleState();
-                const int    target     = currentTargetPad;
-                const bool   overdub    = overdubButton.getToggleState();
+                if (isRecordingActive)
+                    return;
+
+                const int source = getInputSource();
+                const int target = currentTargetPad;
                 recordButton.setEnabled(false);
                 stopButton.setEnabled(true);
-                setStatus("Recording... (target pad " + juce::String(target + 1) + ")");
-                owner.listeners.call([bpm, quantBeats, metro, target, overdub](Listener& l) {
-                    l.beginRecording(bpm, quantBeats, metro, target, overdub);
+                sourceCombo.setEnabled(false);
+                targetPadMinusButton.setEnabled(false);
+                targetPadPlusButton.setEnabled(false);
+                dropPadButton.setEnabled(false);
+                setStatus("Recording " + sourceCombo.getText()
+                          + " -> Pad " + juce::String(target + 1));
+                owner.listeners.call([source, target](Listener& l) {
+                    l.beginRecording(source, target);
                 });
             };
             addAndMakeVisible(recordButton);
@@ -5687,18 +5755,12 @@ void adjustPitchUp()
             stopButton.setEnabled(false);
             stopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
             stopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            stopButton.setTooltip("Stop input recording and load the take into the target pad");
             stopButton.onClick = [this]
             {
                 stopButton.setEnabled(false);
-                recordButton.setEnabled(true);
-                // Also turn off the metronome.
-                metronomeButton.setToggleState(false, juce::dontSendNotification);
-                owner.listeners.call([](Listener& l)
-                {
-                    l.endRecording();
-                    l.metronomeStandaloneChanged(false, 120.0);
-                });
-                setStatus("Stopped");
+                setStatus("Saving...");
+                owner.listeners.call([](Listener& l) { l.endRecording(); });
             };
             addAndMakeVisible(stopButton);
 
@@ -5713,12 +5775,19 @@ void adjustPitchUp()
         // Called by SampleCard::setRecordingActive — syncs UI state from outside.
         void setRecordingActive(bool recording, int targetPadIndex)
         {
-            recordButton.setEnabled(!recording);
-            stopButton.setEnabled(recording);
+            isRecordingActive = recording;
+            recordButton.setEnabled(!recording && !isGlobalPadMode);
+            stopButton.setEnabled(recording && !isGlobalPadMode);
+            sourceCombo.setEnabled(!recording && !isGlobalPadMode);
+            targetPadMinusButton.setEnabled(!recording);
+            targetPadPlusButton.setEnabled(!recording);
+            dropPadButton.setEnabled(!recording);
+
             if (recording)
-                setStatus("Recording... (target pad " + juce::String(targetPadIndex + 1) + ")");
-            else
-                setStatus("Stopped");
+                setStatus("Recording " + sourceCombo.getText()
+                          + " -> Pad " + juce::String(targetPadIndex + 1));
+            else if (!isGlobalPadMode)
+                setStatus("Ready");
         }
 
         // Public so SampleCard::setRecStatus() can forward here.
@@ -5727,10 +5796,37 @@ void adjustPitchUp()
             statusLabel.setText(msg, juce::dontSendNotification);
         }
 
-        int    getTargetPad()  const { return currentTargetPad; }
-        double getBpm()        const { return currentBpm; }
-        double getQuantBeats() const { return 0.0; }
+        // Rec tab input source (index into JaibaInput::kSources).
+        int getInputSource() const
+        {
+            return JaibaInput::clampId(sourceCombo.getSelectedId() - 1);
+        }
+        void setInputSource(int sourceId)
+        {
+            const int id = JaibaInput::clampId(sourceId);
+            currentSourceId = id;
+            if (sourceCombo.getSelectedId() != id + 1)
+                sourceCombo.setSelectedId(id + 1, juce::dontSendNotification);
+        }
+
+        // Rec tab input gain (dB, −24…+24).  setInputGain is silent so restoring
+        // a saved value never fires inputGainChanged back.
+        float getInputGain() const { return (float) gainSlider.getValue(); }
+        void setInputGain(float gainDb)
+        {
+            const double v = juce::jlimit (-24.0, 24.0, (double) gainDb);
+            gainSlider.setValue (v, juce::dontSendNotification);
+            updateGainValueLabel ((float) v);
+        }
+
+        // Audio thread writes linear post-gain peaks into these atomics.
+        void setInputMeterSources (const std::atomic<float>* l, const std::atomic<float>* r)
+        {
+            inputMeter.setSources (l, r);
+        }
+
         bool   isMetronomeOn() const { return metronomeButton.getToggleState(); }
+        double getBpm() const { return currentBpm; }
 
         // Per-pad metronome beep level (0–1).  The programmatic set is silent so
         // restoring a saved value never fires metronomeVolumeChanged back.
@@ -5754,14 +5850,31 @@ void adjustPitchUp()
         }
 
         // Called by MainComponent when a G pad is selected / deselected.
-        // In G pad mode: hides Record, shows Transfer, adjustTargetPad shows kit pad source.
+        // In G pad mode: hides the input recorder, shows Transfer; the target
+        // selector chooses the kit pad to copy into the selected G pad.
         void setGlobalPadMode(bool enabled, int gPadIdx = -1)
         {
             isGlobalPadMode = enabled;
             globalPadTarget = gPadIdx;
 
+            sourceLabel   .setVisible(!enabled);
+            sourceCombo   .setVisible(!enabled);
             recordButton  .setVisible(!enabled);
+            stopButton    .setVisible(!enabled);
+            meterLabel    .setVisible(!enabled);
+            inputMeter    .setVisible(!enabled);
+            gainLabel     .setVisible(!enabled);
+            gainSlider    .setVisible(!enabled);
+            gainValueLabel.setVisible(!enabled);
             transferButton.setVisible( enabled);
+
+            sourceCombo.setEnabled(!enabled && !isRecordingActive);
+            recordButton.setEnabled(!enabled && !isRecordingActive);
+            stopButton.setEnabled(!enabled && isRecordingActive);
+            gainSlider.setEnabled(!enabled);
+            targetPadMinusButton.setEnabled(!isRecordingActive);
+            targetPadPlusButton.setEnabled(!isRecordingActive);
+            dropPadButton.setEnabled(!isRecordingActive);
 
             if (enabled)
             {
@@ -5782,51 +5895,56 @@ void adjustPitchUp()
 
         void resized() override
         {
-            // Three rows of 20px with 4px gaps — matches Controls tab row height.
             constexpr int kRowH = 20;
             constexpr int kGap  = 4;
             auto area = getLocalBounds().reduced(2, 2);
 
-            // ---- Row 1: Target pad selector | Tap | BPM display | Clr | Lock ----
+            // ---- Row 1: Source | Target pad | Record/Transfer | Stop | Status ----
             auto row1 = area.removeFromTop(kRowH);
             area.removeFromTop(kGap);
 
-            // Left: [Target: N label 72px] [-18px] [+18px]
+            sourceLabel        .setBounds(row1.removeFromLeft(40));
+            row1.removeFromLeft(2);
+            sourceCombo        .setBounds(row1.removeFromLeft(170).withSizeKeepingCentre(170, kRowH));
+            row1.removeFromLeft(6);
             targetPadLabel      .setBounds(row1.removeFromLeft(72));
             targetPadMinusButton.setBounds(row1.removeFromLeft(20).withSizeKeepingCentre(18, kRowH));
             targetPadPlusButton .setBounds(row1.removeFromLeft(20).withSizeKeepingCentre(18, kRowH));
             row1.removeFromLeft(6);
-            // Right: [Lock 42px] [Clr 34px] — removed from right so BPM label fills the middle
-            tapLockButton  .setBounds(row1.removeFromRight(42).withSizeKeepingCentre(40, kRowH));
-            tapClearButton .setBounds(row1.removeFromRight(36).withSizeKeepingCentre(34, kRowH));
-            row1.removeFromRight(4);
-            // [Tap 56px] [BPM display fills remaining]
-            tapButton   .setBounds(row1.removeFromLeft(56).withSizeKeepingCentre(54, kRowH));
+            // Record and Transfer share the same slot — only one is visible at a time.
+            recordButton       .setBounds(row1.removeFromLeft(52).withSizeKeepingCentre(50, kRowH));
+            transferButton     .setBounds(recordButton.getBounds());
+            row1.removeFromLeft(3);
+            stopButton         .setBounds(row1.removeFromLeft(42).withSizeKeepingCentre(40, kRowH));
             row1.removeFromLeft(4);
-            tapBpmLabel .setBounds(row1);
+            statusLabel        .setBounds(row1);
 
-            // ---- Row 2: Metronome | Volume | Drop Pad ----
+            // ---- Row 2: Metronome | Volume | Tap | BPM | Clr | Lock | Drop Pad ----
             auto row2 = area.removeFromTop(kRowH);
-            area.removeFromTop(kGap);
 
             metronomeButton.setBounds(row2.removeFromLeft(54).withSizeKeepingCentre(52, kRowH));
             row2.removeFromLeft(4);
             metronomeVolumeSlider.setBounds(row2.removeFromLeft(64).withSizeKeepingCentre(62, kRowH));
             row2.removeFromLeft(6);
-            dropPadButton.setBounds(row2.removeFromLeft(56).withSizeKeepingCentre(54, kRowH));
+            tapButton.setBounds(row2.removeFromLeft(56).withSizeKeepingCentre(54, kRowH));
+            row2.removeFromLeft(4);
+            dropPadButton.setBounds(row2.removeFromRight(56).withSizeKeepingCentre(54, kRowH));
+            row2.removeFromRight(4);
+            tapLockButton.setBounds(row2.removeFromRight(42).withSizeKeepingCentre(40, kRowH));
+            tapClearButton.setBounds(row2.removeFromRight(36).withSizeKeepingCentre(34, kRowH));
+            row2.removeFromRight(4);
+            tapBpmLabel.setBounds(row2);
 
-            // ---- Row 3: Overdub | Record/Transfer | Stop | Status ----
+            // ---- Row 3: Input dB meter | Gain | dB value ----
+            area.removeFromTop(kGap);
             auto row3 = area.removeFromTop(kRowH);
-
-            overdubButton    .setBounds(row3.removeFromLeft(56).withSizeKeepingCentre(54, kRowH));
-            row3.removeFromLeft(3);
-            // Record and Transfer share the same slot — only one is visible at a time.
-            recordButton     .setBounds(row3.removeFromLeft(52).withSizeKeepingCentre(50, kRowH));
-            transferButton   .setBounds(recordButton.getBounds());
-            row3.removeFromLeft(3);
-            stopButton       .setBounds(row3.removeFromLeft(42).withSizeKeepingCentre(40, kRowH));
-            row3.removeFromLeft(4);
-            statusLabel      .setBounds(row3);
+            meterLabel.setBounds(row3.removeFromLeft(40));
+            row3.removeFromLeft(2);
+            gainValueLabel.setBounds(row3.removeFromRight(56));
+            gainSlider.setBounds(row3.removeFromRight(100).withSizeKeepingCentre(100, kRowH));
+            gainLabel.setBounds(row3.removeFromRight(34));
+            row3.removeFromRight(6);
+            inputMeter.setBounds(row3);
         }
 
     private:
@@ -5835,7 +5953,16 @@ void adjustPitchUp()
         double currentBpm        = 120.0;
         bool   isGlobalPadMode   = false;
         int    globalPadTarget   = -1;
+        int    currentSourceId   = 0;
+        bool   isRecordingActive = false;
 
+        juce::Label      sourceLabel;
+        juce::ComboBox   sourceCombo;
+        juce::Label      meterLabel;
+        InputDbMeter     inputMeter;
+        juce::Label      gainLabel;
+        juce::Slider     gainSlider;
+        juce::Label      gainValueLabel;
         juce::Label      targetPadLabel;
         juce::TextButton targetPadMinusButton;
         juce::TextButton targetPadPlusButton;
@@ -5843,7 +5970,6 @@ void adjustPitchUp()
         juce::Slider     metronomeVolumeSlider;
         juce::TextButton dropPadButton;
         juce::TextButton transferButton;
-        juce::TextButton overdubButton;
         juce::TextButton recordButton;
         juce::TextButton stopButton;
         juce::Label      statusLabel;
@@ -5863,6 +5989,16 @@ void adjustPitchUp()
                 targetPadLabel.setText("Target: " + juce::String(currentTargetPad + 1),
                                        juce::dontSendNotification);
             }
+        }
+
+        void updateGainValueLabel(float db)
+        {
+            if (std::abs (db) < 0.05f)
+                db = 0.0f;
+
+            const juce::String sign = db > 0.0f ? "+" : "";
+            gainValueLabel.setText (sign + juce::String (db, 1) + " dB",
+                                    juce::dontSendNotification);
         }
 
         static void styleCompact(juce::TextButton& btn, const juce::String& text)
@@ -6386,6 +6522,27 @@ public:
     {
         if (recContent != nullptr)
             recContent->setStatus(msg);
+    }
+
+    // Rec tab input source (index into JaibaInput::kSources), restored from config.
+    void setRecInputSource(int sourceId)
+    {
+        if (recContent != nullptr)
+            recContent->setInputSource(sourceId);
+    }
+
+    // Rec tab input gain in dB, restored from config (silent — no listener call).
+    void setRecInputGain(float gainDb)
+    {
+        if (recContent != nullptr)
+            recContent->setInputGain(gainDb);
+    }
+
+    // Wire the live post-gain input peak atomics into the Rec-tab dB meter.
+    void setInputMeterSources (const std::atomic<float>* l, const std::atomic<float>* r)
+    {
+        if (recContent != nullptr)
+            recContent->setInputMeterSources (l, r);
     }
 
     // Per-pad metronome volume shown in the Rec tab (0–1).  setXxx is silent, so

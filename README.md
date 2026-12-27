@@ -44,6 +44,12 @@ A standalone MIDI-triggered audio sampler built with JUCE.
 - The sampler uses ALSA device `Delta 1010LT direct` (custom `pcm.delta` in
   `~/.asoundrc`), 48 kHz, currently 96 samples ≈ 2.0 ms period.
   `128` is the validated baseline; `64` still needs testing with Release.
+- The device is opened with **8 analog input channels + 2 output channels** so
+  the Rec tab can switch between the card's mic and RCA inputs without
+  reopening ALSA. (The ICE1712 hardware capture stream is 12 channels:
+  8 analog + S/PDIF + digital mixer; the app uses the 8 analog channels.) See
+  [`docs/REC_TAB_INPUT_RECORDING.md`](docs/REC_TAB_INPUT_RECORDING.md) for the
+  verified source mapping and requirements.
 - Do not select the PulseAudio device for the sampler, and do not hardcode ALSA
   card indices.
 
@@ -67,6 +73,9 @@ cmake --build build --config Debug
 
 ## Features
 - Audio file loading (WAV/AIFF/MP3)
+- Sound-card input recording in the Rec tab (stereo pairs or individual mono
+  channels for Mic 1/2 and RCA 3–8, including a stereo Mic 1-2 pair), with a
+  live L/R dBFS input meter and −24…+24 dB input gain trim
 - MIDI input handling
 - Sample playback with looping
 - ADSR envelope
