@@ -7010,7 +7010,7 @@ void MainComponent::monitorVolumeChanged (float volume)
 
 
 
-void MainComponent::beginRecording (int inputSourceId, int targetPadIndex)
+void MainComponent::beginRecording (int inputSourceId)
 {
     // RecControlPanel disables Record as soon as it is clicked; reset that state
     // first so a rejection or a cancelled drop-pad dialog leaves the tab usable.
@@ -7022,6 +7022,17 @@ void MainComponent::beginRecording (int inputSourceId, int targetPadIndex)
         sampleCard.showTrimToast ("Still saving the previous recording", true);
         return;
     }
+
+    // The take always lands in the bank pad whose SampleCard/Rec tab is currently
+    // displayed.  G-pad transfer mode has no record button, so reject it defensively.
+    if (padSelectionSource != PadSelectionSource::Bank)
+    {
+        sampleCard.setRecStatus ("Select a kit pad");
+        sampleCard.showTrimToast ("Recording targets the selected kit pad", true);
+        return;
+    }
+
+    const int targetPadIndex = padManager.selectedPadIndex;
 
     // Safety: recording only targets kit pads 1-16 (indices 0-15).
     if (targetPadIndex < 0 || targetPadIndex >= 16)
@@ -7274,6 +7285,7 @@ void MainComponent::finalizeInputRecording()
                 self->globalLoopColumn.clearSelection();
                 self->padManager.selectPad (targetPad);
                 self->padGrid.selectPadQuiet (targetPad);
+                self->sampleCard.setRecCurrentPad (targetPad);
 
                 // Reset folder navigation so Prev/Next browses the recorded file's folder.
                 self->currentFolder = rawFile.getParentDirectory();

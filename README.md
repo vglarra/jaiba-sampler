@@ -74,10 +74,11 @@ cmake --build build --config Debug
 
 ## Features
 - Audio file loading (WAV/AIFF/MP3)
-- Sound-card input recording in the Rec tab (stereo pairs or individual mono
-  channels for Mic 1/2 and RCA 3–8, including a stereo Mic 1-2 pair), with a
-  live L/R dBFS input meter, −24…+24 dB input gain trim, and default-off input
-  monitoring to any output pair/single or summed into main 1-2
+- Sound-card input recording into the **currently selected kit pad** in the Rec
+  tab (stereo pairs or individual mono channels for Mic 1/2 and RCA 3–8,
+  including a stereo Mic 1-2 pair), with a live L/R dBFS input meter,
+  −24…+24 dB input gain trim, and default-off input monitoring to any output
+  pair/single or summed into main 1-2
 - MIDI input handling
 - Sample playback with looping
 - ADSR envelope

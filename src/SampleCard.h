@@ -3175,6 +3175,10 @@ juce::TextButton::ConnectedOnRight);
     // for parameter changes that would trigger saves).
     void updateUIFromSettings(const PadSettings& s)
     {
+        // Keep the Rec tab's destination label synced to the selected bank pad.
+        if (recContent != nullptr && s.padIndex >= 0 && s.padIndex < 16)
+            recContent->setBankPadIndex (s.padIndex);
+
         // Pitch (no listeners — caller is responsible for propagating to audio engine)
         setPitchOffset     (s.pitchCents);
         setBasePitchOffset (s.basePitchOffset);
@@ -3554,8 +3558,9 @@ juce::TextButton::ConnectedOnRight);
         // Called when the per-pad pan slider changes (-1 .. +1).
         virtual void panChanged(float pan) = 0;
         // Rec tab — capture the selected sound-card input into a WAV and load
-        // the finished take into targetPadIndex.
-        virtual void beginRecording(int inputSourceId, int targetPadIndex) = 0;
+        // the finished take into the currently selected bank pad (the pad this
+        // SampleCard/Rec tab belongs to).
+        virtual void beginRecording(int inputSourceId) = 0;
         virtual void endRecording() = 0;
         // Rec tab source selector changed (MainComponent persists it).
         virtual void inputSourceChanged(int inputSourceId) = 0;
@@ -5717,8 +5722,10 @@ void adjustPitchUp()
             };
             addAndMakeVisible(tapClearButton);
 
-            // ----- Target pad -----
-            targetPadLabel.setText("Target: 16", juce::dontSendNotification);
+            // ----- Destination pad (recording follows the selected pad) -----
+            // The +/- buttons are shown only in G-pad transfer mode, where they
+            // pick the kit pad to copy into the selected G pad.
+            targetPadLabel.setText("Pad: -", juce::dontSendNotification);
             targetPadLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
             targetPadLabel.setFont(juce::Font(11.0f));
             targetPadLabel.setJustificationType(juce::Justification::centredLeft);
@@ -5726,10 +5733,12 @@ void adjustPitchUp()
 
             styleCompact(targetPadMinusButton, "-");
             targetPadMinusButton.onClick = [this] { adjustTargetPad(-1); };
+            targetPadMinusButton.setVisible(false);
             addAndMakeVisible(targetPadMinusButton);
 
             styleCompact(targetPadPlusButton, "+");
             targetPadPlusButton.onClick = [this] { adjustTargetPad(+1); };
+            targetPadPlusButton.setVisible(false);
             addAndMakeVisible(targetPadPlusButton);
 
             // ----- Metronome -----
@@ -5804,7 +5813,6 @@ void adjustPitchUp()
                     return;
 
                 const int source = getInputSource();
-                const int target = currentTargetPad;
                 recordButton.setEnabled(false);
                 stopButton.setEnabled(true);
                 sourceCombo.setEnabled(false);
@@ -5812,9 +5820,9 @@ void adjustPitchUp()
                 targetPadPlusButton.setEnabled(false);
                 dropPadButton.setEnabled(false);
                 setStatus("Recording " + sourceCombo.getText()
-                          + " -> Pad " + juce::String(target + 1));
-                owner.listeners.call([source, target](Listener& l) {
-                    l.beginRecording(source, target);
+                          + " -> Pad " + juce::String(currentTargetPad + 1));
+                owner.listeners.call([source](Listener& l) {
+                    l.beginRecording(source);
                 });
             };
             addAndMakeVisible(recordButton);
@@ -5824,7 +5832,7 @@ void adjustPitchUp()
             stopButton.setEnabled(false);
             stopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
             stopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
-            stopButton.setTooltip("Stop input recording and load the take into the target pad");
+            stopButton.setTooltip("Stop input recording and load the take into the selected pad");
             stopButton.onClick = [this]
             {
                 stopButton.setEnabled(false);
@@ -5839,6 +5847,18 @@ void adjustPitchUp()
             statusLabel.setFont(juce::Font(11.0f, juce::Font::italic));
             statusLabel.setJustificationType(juce::Justification::centredLeft);
             addAndMakeVisible(statusLabel);
+        }
+
+        // Sync the destination label to the currently selected bank pad.
+        void setBankPadIndex(int padIndex)
+        {
+            if (padIndex < 0 || padIndex > 15)
+                return;
+
+            currentTargetPad = padIndex;
+            if (!isGlobalPadMode)
+                targetPadLabel.setText("Pad: " + juce::String(currentTargetPad + 1),
+                                       juce::dontSendNotification);
         }
 
         // Called by SampleCard::setRecordingActive — syncs UI state from outside.
@@ -5962,6 +5982,8 @@ void adjustPitchUp()
             sourceCombo   .setVisible(!enabled);
             recordButton  .setVisible(!enabled);
             stopButton    .setVisible(!enabled);
+            targetPadMinusButton.setVisible(enabled);
+            targetPadPlusButton .setVisible(enabled);
             meterLabel    .setVisible(!enabled);
             inputMeter    .setVisible(!enabled);
             gainLabel     .setVisible(!enabled);
@@ -5993,7 +6015,7 @@ void adjustPitchUp()
             }
             else
             {
-                targetPadLabel.setText("Target: " + juce::String(currentTargetPad + 1),
+                targetPadLabel.setText("Pad: " + juce::String(currentTargetPad + 1),
                                        juce::dontSendNotification);
                 setStatus("Ready");
             }
@@ -6099,17 +6121,16 @@ void adjustPitchUp()
 
         void adjustTargetPad(int delta)
         {
+            // Only G-pad transfer mode has a selectable kit-pad source.
+            if (! isGlobalPadMode)
+                return;
+
             // Kit pads only: 0-15 (displayed as 1-16).
             currentTargetPad = juce::jlimit(0, 15, currentTargetPad + delta);
-            if (isGlobalPadMode && globalPadTarget >= 0)
+            if (globalPadTarget >= 0)
             {
                 const juce::String gName = "G" + juce::String(globalPadTarget + 1);
                 targetPadLabel.setText(gName + " <- Pad " + juce::String(currentTargetPad + 1),
-                                       juce::dontSendNotification);
-            }
-            else
-            {
-                targetPadLabel.setText("Target: " + juce::String(currentTargetPad + 1),
                                        juce::dontSendNotification);
             }
         }
@@ -6651,6 +6672,13 @@ public:
     {
         if (recContent != nullptr)
             recContent->setStatus(msg);
+    }
+
+    // Sync the Rec tab's destination label to the currently selected bank pad.
+    void setRecCurrentPad(int padIndex)
+    {
+        if (recContent != nullptr)
+            recContent->setBankPadIndex (padIndex);
     }
 
     // Rec tab input source (index into JaibaInput::kSources), restored from config.

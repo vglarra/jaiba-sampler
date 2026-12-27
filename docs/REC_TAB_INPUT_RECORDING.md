@@ -95,11 +95,14 @@ Controls:
 - **Monitor** toggle (default **OFF** every launch), **output route** combo,
   and monitor **Vol** slider
 - **Record** / **Stop**
-- **Target pad** selector and **Drop Pad** (destination for the take)
+- Destination is the **currently selected kit pad** — the pad whose
+  SampleCard/Rec tab is displayed (`Pad: N`). There is no separate Target
+  selector in normal mode; **Drop Pad** clears the selected pad.
 - Shared **Tap tempo / BPM / Lock / Clr** and **Metro / volume** (also used by
   the Seq tab)
 - **G-pad transfer mode**: selecting a G pad still swaps Rec-tab controls to
-  the Transfer / Drop Pad workflow
+  the Transfer / Drop Pad workflow, and only then do the `-`/`+` buttons pick
+  the kit pad to copy into the G pad
 
 ### Input meter and gain
 
@@ -145,9 +148,11 @@ Recording flow:
 2. Capture starts immediately — there is no beat wait, pre-roll, quantization
    or overdub.
 3. **Stop** closes the writer after an 80 ms drain guard and loads the take
-   into the target pad with auto-play. If the target pad is occupied, the
-   existing Drop Pad / Delete / Keep / Cancel dialog runs before recording;
-   cancelling leaves the Rec tab ready.
+   into the currently selected kit pad (captured when Record was pressed) with
+   auto-play. If that pad is occupied, the existing Drop Pad / Delete / Keep /
+   Cancel dialog runs before recording; cancelling leaves the Rec tab ready.
+   Switching pads while a take is running does not change the destination — the
+   take returns to the pad that was selected when Record was pressed.
 4. While recording, the waveform shows the existing red `RECORDING...` overlay.
 5. The source selector is remembered across restarts and is locked while a
    take is running.
@@ -183,15 +188,14 @@ compatibility with existing kits; no Rec-tab UI or engine writes to them now.
 ## 7. Files
 
 - `src/InputRecorder.h` — source definitions and channel mapping
-- `src/SampleCard.h` — Rec-tab UI (source combo, Record/Stop, target pad, G-pad
-  transfer, shared Metronome/Tap)
+- `src/SampleCard.h` — Rec-tab UI (source combo, Record/Stop, selected-pad
+  destination, G-pad transfer, shared Metronome/Tap, monitor controls)
 - `src/MainComponent.cpp/.h` — input-channel open/migration, WAV capture,
   finalize-to-pad, removal of old pattern recorder
-- `src/ConfigurationManager.h` — `recInputSource` persistence
+- `src/ConfigurationManager.h` — `recInputSource`, `recInputGainDb`,
+  `recMonitorRoute`, `recMonitorVolume` persistence
 
 ## 8. Possible follow-ups (not implemented)
 
 - S/PDIF input as an additional source
-- Recording directly into a selected pad without a separate Target selector
-- Input monitoring through the sampler's audio outputs (the meter monitors the
-  input, but the input is not routed to the speakers)
+- S/PDIF output as a monitor destination

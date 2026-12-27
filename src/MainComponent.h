@@ -439,7 +439,7 @@ private:
     void normChanged(bool enabled, float targetDb) override;
     void padGainChanged(float gain) override;
     void panChanged(float pan) override;
-    void beginRecording(int inputSourceId, int targetPadIndex) override;
+    void beginRecording(int inputSourceId) override;
     void proceedWithRecording(int inputSourceId, int targetPadIndex);
     void endRecording() override;
     void inputSourceChanged(int inputSourceId) override;
