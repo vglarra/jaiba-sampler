@@ -80,11 +80,13 @@ cmake --build build --config Debug
   L/R dBFS input meter, −24…+24 dB input gain trim, and default-off input
   monitoring to any output pair/single or summed into main 1-2
 - **Looper tab**: single stereo loop track with selectable `Rec input`,
-  `Sampler mix` (pads/seq), or `Input + Sampler` source, free-form Loop Rec →
+  `Sampler mix` (pads/seq), `Input + Sampler`, or a specific sound-card input
+  (Mic 1/2, Mic 1-2, RCA pairs or mono RCA), a live input dBFS meter, free-form Loop Rec →
   Stop with automatic loop playback, loop volume, and automatic BPM estimation
   that updates the active tempo. Per-bank unsaved working loop survives
-  restarts, named loops can be stored per bank, and a playing loop keeps
-  running across bank switches until stopped (see
+  restarts, named loops can be stored per bank, a playing loop keeps running
+  across bank switches until stopped, and **Overdub** layers the selected source
+  onto the playing loop (saved as a new working/temp loop) (see
   [`docs/LOOPER_TAB.md`](docs/LOOPER_TAB.md))
 - MIDI input handling
 - Sample playback with looping

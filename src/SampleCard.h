@@ -1766,6 +1766,10 @@ juce::TextButton::ConnectedOnRight);
         {
             listeners.call([v](Listener& l) { l.looperVolumeChanged(v); });
         };
+        looperContent->onOverdubRequested = [this]
+        {
+            listeners.call([](Listener& l) { l.looperOverdubRequested(); });
+        };
         looperContent->onSourceChanged = [this] (int mode)
         {
             listeners.call([mode](Listener& l) { l.looperSourceChanged(mode); });
@@ -3634,6 +3638,7 @@ juce::TextButton::ConnectedOnRight);
         virtual void looperStopRequested() = 0;
         virtual void looperPlayRequested() = 0;
         virtual void looperClearRequested() = 0;
+        virtual void looperOverdubRequested() = 0;
         virtual void looperVolumeChanged(float volume) = 0;
         virtual void looperSourceChanged(int mode) = 0;
         virtual void looperStoreRequested() = 0;
@@ -6985,12 +6990,12 @@ public:
     }
 
     // Looper tab status pushed by MainComponent's UI timer.
-    void setLooperStatus (bool recording, bool playing, bool hasLoop, bool analyzing,
-                          double recSeconds, double loopSeconds, double bpm,
-                          double progress, const juce::String& inputName)
+    void setLooperStatus (bool recording, bool overdubbing, bool playing, bool hasLoop,
+                          bool analyzing, double recSeconds, double loopSeconds,
+                          double bpm, double progress, const juce::String& inputName)
     {
         if (looperContent != nullptr)
-            looperContent->setStatus (recording, playing, hasLoop, analyzing,
+            looperContent->setStatus (recording, overdubbing, playing, hasLoop, analyzing,
                                       recSeconds, loopSeconds, bpm, progress, inputName);
     }
 
@@ -7004,6 +7009,13 @@ public:
     {
         if (looperContent != nullptr)
             looperContent->setSourceMode (mode);
+    }
+
+    void setLooperInputMeterSources (const std::atomic<float>* l,
+                                     const std::atomic<float>* r)
+    {
+        if (looperContent != nullptr)
+            looperContent->setInputMeterSources (l, r);
     }
 
     void setLooperLibrary (const juce::String& bankLabel,

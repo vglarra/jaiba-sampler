@@ -459,6 +459,7 @@ private:
     void looperStartRequested() override;
     void looperStopRequested() override;
     void looperPlayRequested() override;
+    void looperOverdubRequested() override;
     void looperClearRequested() override;
     void looperVolumeChanged(float volume) override;
     void looperSourceChanged(int mode) override;
@@ -472,6 +473,8 @@ private:
     // Looper per-bank temp/named loop persistence + loading.
     juce::File ensureBankLooperKitFile(int bankIdx);
     bool writeBankLooperMetadata(int bankIdx);
+    void saveLooperTempSnapshot(const juce::AudioBuffer<float>& snapshot, double sr,
+                                int bankIdx, int sourceMode, double bpm);
     void saveLooperTempForTake(const juce::AudioBuffer<float>& snapshot, double sr);
     void loadBankLoopNow(int bankIdx);
     void requestBankLoopLoad(int bankIdx);
@@ -1005,6 +1008,8 @@ private:
     std::atomic<float> inputGainLinear { 1.0f };
     std::atomic<float> inputPeakL { 0.0f };
     std::atomic<float> inputPeakR { 0.0f };
+    std::atomic<float> looperInputPeakL { 0.0f };
+    std::atomic<float> looperInputPeakR { 0.0f };
     float recInputGainDb = 0.0f;
 
     // Rec-tab monitor output (default OFF every launch).
@@ -1040,6 +1045,9 @@ private:
     int   looperLiveKind        = 0;    // 0 none, 1 temp, 2 named
     int   looperLiveNamedIndex  = -1;   // index in owner bank's loops when kind == 2
     int   looperPendingLoadBank = -1;   // deferred bank loop load once stopped/idle
+    bool  looperOverdubActive   = false; // message-thread view of overdub toggle
+    bool  looperOverdubFinalizePending = false; // audio thread stopped writing; save temp
+    bool  looperStopAfterOverdubFinalize = false;
 
     // Cross-thread transport/click atomics
     std::atomic<bool>    metronomeStandalone { false };

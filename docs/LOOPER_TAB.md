@@ -11,10 +11,30 @@ calculates the phrase tempo.
   **Stop**. The recorded take immediately becomes a loop and auto-plays.
 - **Tempo detection** from the recorded loop audio; the detected BPM is shown in
   the Loop tab and updates the active kit / session tempo.
+- **Overdub**: layer the selected source onto the current loop while it plays.
+  - Press **Overdub** while parked to start playback from the beginning and
+    layer input at the playhead; press **Overdub** again (`Stop Ovd`) to stop
+    layering and keep the loop playing.
+  - Overdub uses the same selectable source as recording (`Rec input`,
+    `Sampler mix`, or `Input + Sampler`); sampler mix capture still excludes
+    loop playback, click/test tone and monitor.
+  - The loop length stays fixed. Overdub layers input into the loop buffer on
+    each pass, like a classic loop pedal.
+  - Stopping overdub (or pressing **Stop** while overdubbing) saves the layered
+    result as the owner bank's **unsaved working/temp loop**. A stored named
+    loop that was overdubbed stays untouched; the edited version becomes temp
+    and can be Stored under a new name.
 - **Selectable source**:
-  - `Rec input` — selected mic/RCA source (post input Gain), same as the Rec tab
+  - `Rec input (Rec tab)` — selected mic/RCA source (post input Gain), same as the Rec tab
   - `Sampler mix` — the sampler's pads + sequencer main mix (post master volume)
   - `Input + Sampler` — both summed (default)
+  - **Direct sound-card inputs** — pick a specific input independently of the
+    Rec tab: Mic 1, Mic 1-2 (stereo), Mic 2, RCA 3-4 (stereo), RCA 3, RCA 4,
+    RCA 5-6, RCA 5, RCA 6, RCA 7-8, RCA 7, RCA 8. These use the same post-Gain
+    level as the Rec tab and capture that source only (use `Rec input (Rec tab)`
+    / `Input + Sampler` if you want the mix with the sampler).
+  - A live stereo input dBFS meter in the Loop tab shows the selected Looper
+    input source (post input Gain), matching the Rec-tab meter.
   - Sampler mix is captured after pads/sequencer but **before** the metronome
     click, test tone, loop playback and input monitor, so none of those leak
     into a loop and a loop never records itself.
@@ -52,9 +72,13 @@ Controls:
   immediately (same as pressing Loop Rec again). While playing: stop playback
   (loop stays in memory).
 - **Play** — start the existing loop from the beginning.
+- **Overdub** / **Stop Ovd** — toggle layering input onto the current loop while
+  it plays. Enabled only when a loop is loaded and not recording. While
+  overdubbing, Load/Store/Delete and new Loop Rec are disabled; press `Stop Ovd`
+  to finish and keep looping, or **Stop** to finish and stop playback.
 - **Clear** — unload the live loop; if it is an unsaved temp loop, discard its
   metadata/file too (named loops are only removed with Delete). Also cancels
-  recording.
+  recording/overdub without saving.
 - **Store...** — save the current unsaved temp loop into a named bank loop.
   Opens a dialog for the name and destination bank (defaults to the recording
   bank).
@@ -69,10 +93,13 @@ Controls:
 - **Progress bar** — record progress while capturing, loop position while
   playing.
 - **BPM** — `--`, `analyzing...`, or the detected tempo.
-- **Source** — `Rec input`, `Sampler mix`, or `Input + Sampler`; persisted as
-  `looperSourceMode` (default `Input + Sampler`).
-- **Capture** — what the next take will record (rec source name, sampler mix,
-  or both).
+- **Source** — `Rec input (Rec tab)`, `Sampler mix`, `Input + Sampler`, or a
+  specific sound-card input (Mic/RCA); persisted as `looperSourceMode` (default
+  `Input + Sampler`). Direct inputs use `100 + JaibaInput source id` encoding.
+- **Input meter** — compact stereo L/R dBFS meter for the Looper's selected
+  input source, updated live from the audio thread.
+- **Capture** — what the next take will record (rec source name, direct input
+  name, sampler mix, or both).
 
 ## Audio engine (`src/LooperEngine.h`)
 
@@ -91,10 +118,18 @@ Controls:
 - UI reads only atomically published state/lengths; the loop buffer is only
   copied for tempo analysis after recording stops.
 - Recording input is selected by `looperSourceMode`:
-  - `Rec input` uses the same post-gain selected source/scratch as the Rec tab;
+  - `Rec input` uses the same post-gain selected source as the Rec tab;
   - `Sampler mix` uses a pre-loop copy of pads + sequencer;
-  - `Input + Sampler` sums both before writing.
+  - `Input + Sampler` sums both before writing;
+  - Direct input modes (`100 + source id`) read that specific sound-card
+    source/channels into `looperInputScratch` and publish its post-gain peaks to
+    the Looper input meter.  The Rec-tab meter remains independent.
 - Loop **Vol** is persisted as `looperVolume`.
+- **Overdub** runs on the audio thread while `Playing`: each block adds the
+  incoming source samples into the loop buffer at the current playhead (and
+  plays the updated sample immediately). Loop length/playhead are unchanged;
+  the published overdub flag lets the message thread wait until layering has
+  actually stopped before snapshotting/saving the updated temp loop.
 
 ## Persistence notes
 
@@ -107,6 +142,8 @@ Controls:
 - Audio files: 24-bit stereo WAVs under `loops/` next to the bank kit file.
 - Syncing:
   - Stop → temp WAV + metadata written immediately (survives a power cycle).
+  - Overdub → when layering stops, the updated loop is written over the owner
+    bank's temp WAV + metadata; any stored named source loop is left as-is.
   - Store → new named WAV + metadata written immediately; temp is removed from
     the source bank.
   - Delete → WAV removed, metadata updated immediately.
@@ -157,7 +194,7 @@ When a BPM is detected, `MainComponent::applyLooperTempo()`:
 
 ## Follow-ups (not implemented)
 
-- Multiple loop tracks / overdub / undo
+- Multiple loop tracks / undo
 - Fixed-bar/tempo-synced loop length alongside free-form
 - Renaming / reordering named loops
 - Loop waveform view (progress bar only in v1)

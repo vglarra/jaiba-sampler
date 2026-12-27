@@ -3,6 +3,8 @@
 #include <functional>
 #include <vector>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "InputMeter.h"
+#include "InputRecorder.h"
 
 // One row in the Loop tab's per-bank loop library.
 struct LooperListItem
@@ -21,6 +23,34 @@ namespace LooperSourceMode
     inline constexpr int kSamplerMix = 1;
     inline constexpr int kBoth       = 2;
     inline constexpr int kDefault    = kBoth;
+
+    // Direct sound-card input choices: mode = kDirectInputBase + JaibaInput id.
+    inline constexpr int kDirectInputBase = 100;
+
+    inline bool isDirectInput (int mode) noexcept
+    {
+        return mode >= kDirectInputBase;
+    }
+
+    inline int directInputId (int mode) noexcept
+    {
+        return mode - kDirectInputBase;
+    }
+
+    inline int makeDirectInput (int sourceId) noexcept
+    {
+        return kDirectInputBase + sourceId;
+    }
+
+    inline int clampMode (int mode) noexcept
+    {
+        if (mode >= kRecInput && mode <= kBoth)
+            return mode;
+        if (isDirectInput (mode)
+            && JaibaInput::find (directInputId (mode)) != nullptr)
+            return mode;
+        return kDefault;
+    }
 }
 
 //==============================================================================
@@ -64,6 +94,15 @@ public:
         playButton.onClick = [this] { if (onPlay) onPlay(); };
         addAndMakeVisible (playButton);
 
+        styleButton (overdubButton, juce::Colour (0xFF4F3F8B));
+        overdubButton.setButtonText ("Overdub");
+        overdubButton.setClickingTogglesState (true);
+        overdubButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF9B5CFF));
+        overdubButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF111111));
+        overdubButton.setTooltip ("Layer the selected source onto the current loop while it plays; press again to stop overdubbing");
+        overdubButton.onClick = [this] { if (onOverdubRequested) onOverdubRequested(); };
+        addAndMakeVisible (overdubButton);
+
         styleButton (clearButton, juce::Colour (0xFF4A2A1A));
         clearButton.setButtonText ("Clear");
         clearButton.setTooltip ("Erase the loop");
@@ -84,16 +123,20 @@ public:
         styleLabel (sourceLabel);
         sourceLabel.setText ("Source", juce::dontSendNotification);
 
-        sourceCombo.addItem ("Rec input",      LooperSourceMode::kRecInput + 1);
-        sourceCombo.addItem ("Sampler mix",    LooperSourceMode::kSamplerMix + 1);
-        sourceCombo.addItem ("Input + Sampler", LooperSourceMode::kBoth + 1);
+        sourceCombo.addItem ("Rec input (Rec tab)", LooperSourceMode::kRecInput + 1);
+        sourceCombo.addItem ("Sampler mix",         LooperSourceMode::kSamplerMix + 1);
+        sourceCombo.addItem ("Input + Sampler",     LooperSourceMode::kBoth + 1);
+        for (const auto& input : JaibaInput::kSources)
+            sourceCombo.addItem (input.label,
+                                 LooperSourceMode::makeDirectInput (input.id) + 1);
         sourceCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
         sourceCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
         sourceCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF4A4A4A));
         sourceCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFFCECECE));
         sourceCombo.setSelectedId (LooperSourceMode::kDefault + 1, juce::dontSendNotification);
-        sourceCombo.setTooltip ("What the Looper records: the selected Rec input (mic/RCA), "
-                                "the sampler pad/sequencer mix, or both.");
+        sourceCombo.setTooltip ("What the Looper records: the Rec-tab source, the sampler "
+                                "pad/sequencer mix, both, or a specific sound-card input "
+                                "(mic/RCA).");
         sourceCombo.onChange = [this]
         {
             if (onSourceChanged)
@@ -103,6 +146,10 @@ public:
 
         styleLabel (inputLabel);
         inputLabel.setText ("Capture: --", juce::dontSendNotification);
+
+        // Live stereo dBFS meter for the Looper's selected input source
+        // (post input Gain), matching the Rec tab's input meter.
+        addAndMakeVisible (inputMeter);
 
         styleLabel (bpmLabel, 13.0f);
         bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF9DC95C));
@@ -198,13 +245,14 @@ public:
         loopList.setOutlineThickness (1);
         addAndMakeVisible (loopList);
 
-        setStatus (false, false, false, false, 0.0, 0.0, 0.0, 0.0, "--");
+        setStatus (false, false, false, false, false, 0.0, 0.0, 0.0, 0.0, "--");
         setLibrary ("", {}, -1, false);
     }
 
     std::function<void()> onLoopRec;
     std::function<void()> onStop;
     std::function<void()> onPlay;
+    std::function<void()> onOverdubRequested;
     std::function<void()> onClear;
     std::function<void(float)> onVolumeChanged;
     std::function<void(int)> onSourceChanged;
@@ -224,7 +272,7 @@ public:
                                   ? "Bank loops - " + bankLabel
                                   : "Bank loops",
                               juce::dontSendNotification);
-        storeButton.setEnabled (storeEnabled);
+        storeAvailable = storeEnabled;
 
         suppressListCallback = true;
         loopList.updateContent();
@@ -250,14 +298,22 @@ public:
 
     int getSourceMode() const
     {
-        return juce::jlimit (0, 2, sourceCombo.getSelectedId() - 1);
+        const int id = sourceCombo.getSelectedId();
+        return id > 0 ? LooperSourceMode::clampMode (id - 1)
+                      : LooperSourceMode::kDefault;
     }
 
     void setSourceMode (int mode)
     {
-        const int clamped = juce::jlimit (0, 2, mode);
-        if (sourceCombo.getSelectedId() != clamped + 1)
-            sourceCombo.setSelectedId (clamped + 1, juce::dontSendNotification);
+        const int wantedId = LooperSourceMode::clampMode (mode) + 1;
+        if (sourceCombo.getSelectedId() != wantedId)
+            sourceCombo.setSelectedId (wantedId, juce::dontSendNotification);
+    }
+
+    void setInputMeterSources (const std::atomic<float>* l,
+                               const std::atomic<float>* r)
+    {
+        inputMeter.setSources (l, r);
     }
 
     void setVolume (float v)
@@ -267,24 +323,30 @@ public:
         updateVolumeLabel();
     }
 
-    void setStatus (bool recording, bool playing, bool hasLoop, bool analyzing,
-                    double recSeconds, double loopSeconds, double bpm,
+    void setStatus (bool recording, bool overdubbing, bool playing, bool hasLoop,
+                    bool analyzing, double recSeconds, double loopSeconds, double bpm,
                     double progress, const juce::String& inputName)
     {
+        isRecordingNow = recording;
+        isOverdubbingNow = overdubbing;
+
         // Loop Rec is a toggle: lit / "Stop Rec" while recording; a second press
         // stops the take and starts loop playback.
-        isRecordingNow = recording;
-        updateLibraryButtons();
-        loopRecButton.setEnabled (true);
+        loopRecButton.setEnabled (! overdubbing);
         loopRecButton.setToggleState (recording, juce::dontSendNotification);
         loopRecButton.setButtonText (recording ? "Stop Rec" : "Loop Rec");
-        sourceCombo.setEnabled (! recording);
-        stopButton.setEnabled (recording || playing);
+        sourceCombo.setEnabled (! recording && ! overdubbing);
+        stopButton.setEnabled (recording || playing || overdubbing);
         stopButton.setButtonText (recording ? "Stop Rec" : "Stop");
-        playButton.setEnabled (hasLoop && ! recording && ! playing);
-        clearButton.setEnabled (hasLoop || recording);
+        playButton.setEnabled (hasLoop && ! recording && ! playing && ! overdubbing);
+        overdubButton.setEnabled (hasLoop && ! recording);
+        overdubButton.setToggleState (overdubbing, juce::dontSendNotification);
+        overdubButton.setButtonText (overdubbing ? "Stop Ovd" : "Overdub");
+        clearButton.setEnabled (hasLoop || recording || overdubbing);
+        updateLibraryButtons();
 
         statusLabel.setText (recording ? "Recording loop..."
+                             : overdubbing ? "Overdubbing"
                              : playing ? "Looping"
                              : hasLoop ? "Loop stopped"
                                        : "No loop",
@@ -319,26 +381,31 @@ public:
             auto row = area.removeFromTop (34);
             loopRecButton.setBounds (row.removeFromLeft (100).reduced (1, 2));
             row.removeFromLeft (6);
-            stopButton.setBounds (row.removeFromLeft (94).reduced (1, 2));
+            stopButton.setBounds (row.removeFromLeft (90).reduced (1, 2));
             row.removeFromLeft (6);
-            playButton.setBounds (row.removeFromLeft (70).reduced (1, 2));
+            playButton.setBounds (row.removeFromLeft (64).reduced (1, 2));
             row.removeFromLeft (6);
-            clearButton.setBounds (row.removeFromLeft (70).reduced (1, 2));
-            row.removeFromLeft (12);
+            overdubButton.setBounds (row.removeFromLeft (90).reduced (1, 2));
+            row.removeFromLeft (6);
+            clearButton.setBounds (row.removeFromLeft (64).reduced (1, 2));
+            row.removeFromLeft (10);
             statusLabel.setBounds (row);
         }
 
         area.removeFromTop (8);
 
-        // Row 2: source mode / capture / BPM / loop length
+        // Row 2: source mode / capture / input meter / BPM / loop length
         {
             auto row = area.removeFromTop (22);
             sourceLabel.setBounds (row.removeFromLeft (50));
-            sourceCombo.setBounds (row.removeFromLeft (160).withSizeKeepingCentre (160, 22));
+            sourceCombo.setBounds (row.removeFromLeft (190).withSizeKeepingCentre (190, 22));
             row.removeFromLeft (8);
-            inputLabel.setBounds (row.removeFromLeft (190));
-            bpmLabel.setBounds (row.removeFromLeft (160));
-            lengthLabel.setBounds (row.removeFromLeft (150));
+            inputLabel.setBounds (row.removeFromLeft (170));
+            row.removeFromLeft (8);
+            inputMeter.setBounds (row.removeFromLeft (130).withSizeKeepingCentre (130, 20));
+            row.removeFromLeft (8);
+            bpmLabel.setBounds (row.removeFromLeft (110));
+            lengthLabel.setBounds (row);
         }
 
         area.removeFromTop (6);
@@ -436,8 +503,10 @@ private:
     {
         const int row = loopList.getSelectedRow();
         const bool valid = row >= 0 && row < (int) libraryItems.size();
-        loadButton.setEnabled (valid && ! isRecordingNow);
-        deleteButton.setEnabled (valid && ! isRecordingNow
+        const bool busy = isRecordingNow || isOverdubbingNow;
+        storeButton.setEnabled (storeAvailable && ! busy);
+        loadButton.setEnabled (valid && ! busy);
+        deleteButton.setEnabled (valid && ! busy
                                  && libraryItems[(size_t) row].kind == 2);
     }
 
@@ -450,6 +519,7 @@ private:
     juce::TextButton loopRecButton { "Loop Rec" };
     juce::TextButton stopButton    { "Stop" };
     juce::TextButton playButton    { "Play" };
+    juce::TextButton overdubButton { "Overdub" };
     juce::TextButton clearButton   { "Clear" };
     juce::Label      statusLabel;
     juce::Label      sourceLabel;
@@ -461,6 +531,7 @@ private:
     juce::Label      volumeValue;
     juce::Label      hintLabel;
     juce::Label      libraryLabel;
+    InputDbMeter     inputMeter;
     juce::TextButton loadButton     { "Load" };
     juce::TextButton storeButton    { "Store..." };
     juce::TextButton deleteButton   { "Delete" };
@@ -470,6 +541,8 @@ private:
     int              lastActiveRow = -2;
     bool             suppressListCallback = false;
     bool             isRecordingNow = false;
+    bool             isOverdubbingNow = false;
+    bool             storeAvailable = false;
     juce::Slider     volumeSlider;
     double           progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };

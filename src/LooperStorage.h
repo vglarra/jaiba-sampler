@@ -21,6 +21,12 @@ namespace LooperStorage
             if (! file.getParentDirectory().isDirectory())
                 return false;
 
+        // JUCE's FileOutputStream appends when the file already exists on POSIX.
+        // Loops are overwritten in place (temp updates / overdubs), so truncate
+        // explicitly first instead of appending a second WAV.
+        if (file.existsAsFile() && ! file.deleteFile())
+            return false;
+
         juce::WavAudioFormat wav;
         auto* outStream = file.createOutputStream().release();
         if (outStream == nullptr)

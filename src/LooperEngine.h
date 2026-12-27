@@ -53,18 +53,21 @@ public:
         playPos = 0;
         loopLength = 0;
         clearRequested.store (false, std::memory_order_relaxed);
+        overdubRequested.store (false, std::memory_order_relaxed);
         requestedState.store ((int) Idle, std::memory_order_release);
         publishedState.store ((int) Idle, std::memory_order_release);
         publishedLoopLength.store (0, std::memory_order_relaxed);
         publishedWritePos.store (0, std::memory_order_relaxed);
         publishedPlayPos.store (0, std::memory_order_relaxed);
         publishedTakeRevision.store (0, std::memory_order_release);
+        publishedOverdub.store (false, std::memory_order_release);
     }
 
     // ---- message-thread transport requests --------------------------------
     void startRecording()
     {
         clearRequested.store (false, std::memory_order_relaxed);
+        overdubRequested.store (false, std::memory_order_relaxed);
         requestedState.store ((int) Recording, std::memory_order_release);
     }
 
@@ -72,23 +75,46 @@ public:
     // switches to auto-loop playback on the next block.
     void stopRecording()
     {
+        overdubRequested.store (false, std::memory_order_relaxed);
         requestedState.store ((int) Playing, std::memory_order_release);
     }
 
     void stopPlayback()
     {
+        overdubRequested.store (false, std::memory_order_relaxed);
         requestedState.store ((int) Idle, std::memory_order_release);
     }
 
     // Replays the existing loop from the start.
     void playLoop()
     {
+        overdubRequested.store (false, std::memory_order_relaxed);
         if (getLoopLengthSamples() > 0)
             requestedState.store ((int) Playing, std::memory_order_release);
     }
 
+    // Plays the existing loop and layers the incoming input samples into the
+    // loop buffer at the playback position.  If the engine was parked, playback
+    // starts from the beginning while overdubbing.
+    void startOverdub()
+    {
+        if (getLoopLengthSamples() > 0)
+        {
+            clearRequested.store (false, std::memory_order_relaxed);
+            overdubRequested.store (true, std::memory_order_release);
+            requestedState.store ((int) Playing, std::memory_order_release);
+        }
+    }
+
+    // Stops layering input; existing playback (if any) continues.
+    void stopOverdub()
+    {
+        overdubRequested.store (false, std::memory_order_release);
+    }
+
     void clearLoop()
     {
+        overdubRequested.store (false, std::memory_order_relaxed);
         clearRequested.store (true, std::memory_order_relaxed);
         requestedState.store ((int) Idle, std::memory_order_release);
     }
@@ -113,6 +139,7 @@ public:
         if (clearNow)
         {
             clearRequested.store (false, std::memory_order_relaxed);
+            overdubRequested.store (false, std::memory_order_relaxed);
             loopLength = 0;
             playPos = 0;
             writePos = 0;
@@ -126,6 +153,7 @@ public:
             if (req == (int) Recording)
             {
                 state = Recording;
+                overdubRequested.store (false, std::memory_order_relaxed);
                 writePos = 0;
                 playPos = 0;
                 loopLength = 0;
@@ -159,6 +187,7 @@ public:
             else
             {
                 state = Idle;
+                overdubRequested.store (false, std::memory_order_relaxed);
                 publishedState.store ((int) Idle, std::memory_order_release);
             }
         }
@@ -186,6 +215,7 @@ public:
             }
 
             publishedWritePos.store (writePos, std::memory_order_relaxed);
+            publishedOverdub.store (false, std::memory_order_release);
 
             if (writePos >= cap)
                 finishRecording();
@@ -193,32 +223,48 @@ public:
         else if (state == Playing && loopLength > 0)
         {
             const float vol = volume.load (std::memory_order_relaxed);
-            if (vol > 0.0f)
+            const bool overdubNow = overdubRequested.load (std::memory_order_acquire);
+            publishedOverdub.store (overdubNow, std::memory_order_release);
+
+            float* srcL = loopBuffer.getWritePointer (0);
+            float* srcR = loopBuffer.getNumChannels() > 1
+                            ? loopBuffer.getWritePointer (1) : srcL;
+            float* dstL = mainMix.getNumChannels() > 0 ? mainMix.getWritePointer (0) : nullptr;
+            float* dstR = mainMix.getNumChannels() > 1 ? mainMix.getWritePointer (1) : dstL;
+            int p = playPos;
+
+            for (int i = 0; i < numSamples; ++i)
             {
-                const float* srcL = loopBuffer.getReadPointer (0);
-                const float* srcR = loopBuffer.getNumChannels() > 1
-                                      ? loopBuffer.getReadPointer (1) : srcL;
-                float* dstL = mainMix.getNumChannels() > 0 ? mainMix.getWritePointer (0) : nullptr;
-                float* dstR = mainMix.getNumChannels() > 1 ? mainMix.getWritePointer (1) : dstL;
-                int p = playPos;
+                if (p >= loopLength)
+                    p = 0;
 
-                for (int i = 0; i < numSamples; ++i)
+                if (overdubNow && inL != nullptr)
                 {
-                    if (p >= loopLength)
-                        p = 0;
-
-                    if (dstL != nullptr)
-                        dstL[i] += srcL[p] * vol;
-                    if (dstR != nullptr)
-                        dstR[i] += srcR[p] * vol;
-
-                    if (++p >= loopLength)
-                        p = 0;
+                    const float l = inL[i];
+                    const float r = (inR != nullptr) ? inR[i] : l;
+                    srcL[p] += l;
+                    if (loopBuffer.getNumChannels() > 1)
+                        srcR[p] += r;
                 }
 
-                playPos = p;
-                publishedPlayPos.store (playPos, std::memory_order_relaxed);
+                if (vol > 0.0f)
+                {
+                    if (dstL != nullptr)
+                        dstL[i] += srcL[p] * vol;
+                    if (dstR != nullptr && loopBuffer.getNumChannels() > 1)
+                        dstR[i] += srcR[p] * vol;
+                }
+
+                if (++p >= loopLength)
+                    p = 0;
             }
+
+            playPos = p;
+            publishedPlayPos.store (playPos, std::memory_order_relaxed);
+        }
+        else
+        {
+            publishedOverdub.store (false, std::memory_order_release);
         }
     }
 
@@ -261,6 +307,16 @@ public:
     bool isPrepared() const noexcept
     {
         return loopBuffer.getNumSamples() > 0;
+    }
+
+    bool isOverdubActive() const noexcept
+    {
+        return publishedOverdub.load (std::memory_order_acquire);
+    }
+
+    bool isOverdubRequested() const noexcept
+    {
+        return overdubRequested.load (std::memory_order_acquire);
     }
 
     // Copy the finished loop to a mono vector for tempo analysis.  Must only be
@@ -310,6 +366,8 @@ public:
         state = Idle;
         requestedState.store ((int) Idle, std::memory_order_release);
         clearRequested.store (false, std::memory_order_relaxed);
+        overdubRequested.store (false, std::memory_order_relaxed);
+        publishedOverdub.store (false, std::memory_order_release);
         playPos = 0;
 
         const int cap = loopBuffer.getNumSamples();
@@ -342,6 +400,8 @@ public:
         state = Idle;
         requestedState.store ((int) Idle, std::memory_order_release);
         clearRequested.store (false, std::memory_order_relaxed);
+        overdubRequested.store (false, std::memory_order_relaxed);
+        publishedOverdub.store (false, std::memory_order_release);
         loopLength = 0;
         writePos   = 0;
         playPos    = 0;
@@ -355,6 +415,8 @@ private:
     void finishRecording() noexcept
     {
         const int len = juce::jlimit (0, loopBuffer.getNumSamples(), writePos);
+        overdubRequested.store (false, std::memory_order_relaxed);
+        publishedOverdub.store (false, std::memory_order_release);
         loopLength = len;
         playPos = 0;
         publishedLoopLength.store (len, std::memory_order_release);
@@ -386,11 +448,13 @@ private:
 
     std::atomic<int>    requestedState { Idle };
     std::atomic<bool>   clearRequested { false };
+    std::atomic<bool>   overdubRequested { false };
 
     std::atomic<int>    publishedState { Idle };
     std::atomic<int>    publishedLoopLength { 0 };
     std::atomic<int>    publishedWritePos { 0 };
     std::atomic<int>    publishedPlayPos { 0 };
     std::atomic<int>    publishedTakeRevision { 0 };
+    std::atomic<bool>   publishedOverdub { false };
     std::atomic<float>  volume { 1.0f };
 };
