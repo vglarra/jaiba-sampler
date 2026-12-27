@@ -871,11 +871,13 @@ MainComponent::MainComponent()
     // first open so ALSA never briefly grabs the system default (44100/512)
     // before restoring the saved Delta-direct configuration.
     //
-    // We open the 8 analog input channels (+ 2 outputs) so the Rec tab can
-    // switch between mic/RCA sources without reopening the device.  The ICE1712
-    // hardware capture stream is 12 channels (8 analog + S/PDIF + mixer), but
-    // only channels 0-7 (the analog inputs) are requested.  Older saved states
-    // have no input device/mask: migrate them to the full-duplex device.
+    // We open the 8 analog input channels and all 8 analog outputs so the Rec
+    // tab can monitor the input on any output pair/single while pads and the
+    // sequencer stay on main outputs 1-2.  The ICE1712 hardware streams are
+    // 12 capture channels (8 analog + S/PDIF + mixer; only analog 0-7 requested)
+    // and 10 playback channels (8 analog + S/PDIF; only analog 0-7 requested).
+    // Older saved states have no input/output mask: migrate them to the
+    // full-duplex device and request the default 8-in/8-out masks.
     {
         std::unique_ptr<juce::XmlElement> savedXml;
         if (configManager != nullptr)
@@ -901,12 +903,14 @@ MainComponent::MainComponent()
                     savedXml->setAttribute ("audioInputDeviceName", outputName);
             }
 
-            // Always request the 8 analog inputs.  Removing an explicit mask lets
-            // setAudioChannels(8, 2) apply its default input mask.
+            // Always request the 8 analog inputs and all 8 analog outputs.
+            // Removing explicit masks lets setAudioChannels(8, 8) apply its
+            // default channel masks.
             savedXml->removeAttribute ("audioDeviceInChans");
+            savedXml->removeAttribute ("audioDeviceOutChans");
         }
 
-        setAudioChannels (8, 2, savedXml.get());
+        setAudioChannels (8, 8, savedXml.get());
     }
     loadAudioSettings();
 
@@ -949,6 +953,20 @@ MainComponent::MainComponent()
                            std::memory_order_relaxed);
     sampleCard.setRecInputGain (recInputGainDb);
     sampleCard.setInputMeterSources (&inputPeakL, &inputPeakR);
+
+    // Rec tab monitor: route/volume are restored, but the Monitor toggle always
+    // starts OFF each launch to prevent accidental feedback.
+    recMonitorRoute = JaibaMonitor::clampId (
+        configManager != nullptr ? configManager->getRecMonitorRoute()
+                                 : JaibaMonitor::kDefaultRouteId);
+    recMonitorVolume = juce::jlimit (0.0f, 1.0f,
+        configManager != nullptr ? configManager->getRecMonitorVolume() : 1.0f);
+    monitorRouteId.store (recMonitorRoute, std::memory_order_relaxed);
+    monitorVolume.store (recMonitorVolume, std::memory_order_relaxed);
+    monitorActive.store (false, std::memory_order_relaxed);
+    sampleCard.setRecMonitorRoute (recMonitorRoute);
+    sampleCard.setRecMonitorVolume (recMonitorVolume);
+    sampleCard.setRecMonitorOn (false);
     
     // Start heartbeat — prints every 100ms on its own thread so we can see
     // exactly which intervals the message thread is blocked during sample loads.
@@ -1078,6 +1096,7 @@ void MainComponent::prepareToPlay(int samplesPerBlockExpected, double sampleRate
     // active physical input.  Opening all 8 analog channels makes this the
     // identity map, but the table keeps capture correct if fewer are enabled.
     inputToBufferMap.fill (-1);
+    activeOutputCount = 2;
     if (auto* device = deviceManager.getCurrentAudioDevice())
     {
         const auto activeInputs = device->getActiveInputChannels();
@@ -1085,10 +1104,16 @@ void MainComponent::prepareToPlay(int samplesPerBlockExpected, double sampleRate
         for (int phys = 0; phys < JaibaInput::kNumAnalogInputs; ++phys)
             if (activeInputs[phys])
                 inputToBufferMap[(size_t) phys] = compact++;
+
+        activeOutputCount = juce::jlimit (2, JaibaMonitor::kNumAnalogOutputs,
+            (int) device->getActiveOutputChannels().countNumberOfSetBits());
     }
 
-    // Pre-allocate the gain-application scratch (never resized on the audio thread).
+    // Pre-allocate the gain-application + monitor scratch (never resized on the
+    // audio thread).
     inputCaptureScratch.setSize (2, juce::jmax (512, samplesPerBlockExpected),
+                                 false, false, true);
+    inputMonitorScratch.setSize (2, juce::jmax (4096, samplesPerBlockExpected),
                                  false, false, true);
 
     // Delegate all audio engine initialization (FFT, EQ, voices) to PadManager.
@@ -1121,16 +1146,17 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     promoteAudioThreadToRealtime();
 #endif
 
-    // ── Input monitoring + capture (Rec tab) ─────────────────────────────────
-    // Read the selected sound-card inputs BEFORE clearing/rendering the output.
-    // Post-gain peaks feed the Rec-tab dB meter even when not recording; while
-    // recording, the gained samples are also written to the WAV writer.  With 8
-    // inputs + 2 outputs, JUCE's AudioSourcePlayer presents active input channels
-    // in buffer channels 0..7 (0-1 alias output pointers, 2-7 are temp buffers).
+    // ── Input capture + monitor source copy (Rec tab) ────────────────────────
+    // Read the selected sound-card inputs BEFORE clearing/rendering the outputs.
+    // With 8 inputs + 8 outputs, AudioSourcePlayer presents the active input
+    // channels in buffer channels 0..7.  Post-gain peaks feed the meter; while
+    // recording the gained samples go to the WAV writer; when monitoring is on
+    // the post-gain source is copied to inputMonitorScratch for output routing.
     {
         const bool recording = inputRecordActive.load (std::memory_order_acquire);
         auto* writer = recording ? inputRecordWriter.load (std::memory_order_relaxed)
                                  : nullptr;
+        const bool monitorOn = monitorActive.load (std::memory_order_relaxed);
 
         const int physL = (recording ? inputRecordChL.load (std::memory_order_relaxed)
                                      : inputMonitorChL.load (std::memory_order_relaxed));
@@ -1144,6 +1170,14 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
         const int numCh = bufferToFill.buffer->getNumChannels();
         const int n     = bufferToFill.numSamples;
         const float gain = inputGainLinear.load (std::memory_order_relaxed);
+
+        const int monCapacity = juce::jmax (0, inputMonitorScratch.getNumSamples());
+        float* monL = (monitorOn && inputMonitorScratch.getNumChannels() > 0)
+                        ? inputMonitorScratch.getWritePointer (0) : nullptr;
+        float* monR = (monitorOn && inputMonitorScratch.getNumChannels() > 1)
+                        ? inputMonitorScratch.getWritePointer (1) : nullptr;
+        if (monitorOn && monCapacity > 0)
+            inputMonitorScratch.clear (0, juce::jmin (n, monCapacity));
 
         float peakL = 0.0f;
         float peakR = 0.0f;
@@ -1172,18 +1206,19 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                     for (int i = 0; i < chunk; ++i)
                     {
                         const float l = left[pos + i] * gain;
+                        const float rSample = stereoInput ? right[pos + i] * gain : l;
                         dstL[i] = l;
+                        dstR[i] = rSample;
                         peakL = juce::jmax (peakL, std::abs (l));
-
                         if (stereoInput)
+                            peakR = juce::jmax (peakR, std::abs (rSample));
+
+                        const int mi = pos + i;
+                        if (monL != nullptr && mi < monCapacity)
                         {
-                            const float r = right[pos + i] * gain;
-                            dstR[i] = r;
-                            peakR = juce::jmax (peakR, std::abs (r));
-                        }
-                        else
-                        {
-                            dstR[i] = l;
+                            monL[mi] = l;
+                            if (monR != nullptr)
+                                monR[mi] = rSample;
                         }
                     }
 
@@ -1200,12 +1235,16 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                 for (int i = 0; i < n; ++i)
                 {
                     const float l = left[i] * gain;
+                    const float rSample = stereoInput ? right[i] * gain : l;
                     peakL = juce::jmax (peakL, std::abs (l));
-
                     if (stereoInput)
+                        peakR = juce::jmax (peakR, std::abs (rSample));
+
+                    if (monL != nullptr && i < monCapacity)
                     {
-                        const float r = right[i] * gain;
-                        peakR = juce::jmax (peakR, std::abs (r));
+                        monL[i] = l;
+                        if (monR != nullptr)
+                            monR[i] = rSample;
                     }
                 }
 
@@ -1218,14 +1257,20 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
         inputPeakR.store (peakR, std::memory_order_relaxed);
     }
 
-    // Output-only view of the first two channels starting at startSample, so the
-    // sampler renders into the real outputs and never into the temporary input
-    // channels JUCE appends when more inputs than outputs are open.
-    const int numOutCh = juce::jmin (2, bufferToFill.buffer->getNumChannels());
-    float* outPtrs[2] = { nullptr, nullptr };
+    // Build two views: all active analog outputs (for monitor routing) and the
+    // main 1-2 pair (pads, sequencer, click, test tone).  All outputs are cleared
+    // first so unused outputs (3-8) stay silent unless monitor is routed there.
+    const int numOutCh = juce::jlimit (2, JaibaMonitor::kNumAnalogOutputs,
+        juce::jmin (activeOutputCount, bufferToFill.buffer->getNumChannels()));
+    float* outPtrs[8] = { nullptr, nullptr, nullptr, nullptr,
+                          nullptr, nullptr, nullptr, nullptr };
     for (int ch = 0; ch < numOutCh; ++ch)
         outPtrs[ch] = bufferToFill.buffer->getWritePointer (ch, bufferToFill.startSample);
     juce::AudioBuffer<float> outputBuffer (outPtrs, numOutCh, bufferToFill.numSamples);
+
+    const int mainCh = juce::jmin (2, numOutCh);
+    float* mainPtrs[2] = { outPtrs[0], outPtrs[1] };
+    juce::AudioBuffer<float> mainBuffer (mainPtrs, mainCh, bufferToFill.numSamples);
 
     // muteOutput is set true by the message thread during sample-change to guarantee a
     // silent, zeroed buffer while the sampler is being rebuilt.  Checked atomically so
@@ -1260,7 +1305,7 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
     // Delegate all per-pad audio rendering + EQ + FFT + normGain + volumeGain to PadManager.
     // PadManager also applies master volume after mixing all pads.
-    padManager.renderNextBlock(outputBuffer, midiMessages, 0, bufferToFill.numSamples);
+    padManager.renderNextBlock(mainBuffer, midiMessages, 0, bufferToFill.numSamples);
 
     // ── Beat clock + metronome beep ──────────────────────────────────────────
     // Runs whenever the standalone metronome / sequencer click is on.  Input
@@ -1343,9 +1388,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                 const float mv  = padManager.getMasterVolume();
                 const float vol = metronomeVolume.load (std::memory_order_relaxed);
 
-                for (int ch = 0; ch < outputBuffer.getNumChannels(); ++ch)
+                for (int ch = 0; ch < mainBuffer.getNumChannels(); ++ch)
                 {
-                    float* data = outputBuffer.getWritePointer (ch);
+                    float* data = mainBuffer.getWritePointer (ch);
                     for (int i = 0; i < n; ++i)
                     {
                         const float t   = (float)(i + 0.5f) / (float)n;
@@ -1373,7 +1418,7 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // sounding across bank switches.  It applies master volume itself (the pad mix
     // above already carries it), exactly like the metronome beep does.
     seqEngine.processBlock (bufferToFill.numSamples,
-                            outputBuffer,
+                            mainBuffer,
                             recBpmAtomic.load (std::memory_order_relaxed),
                             padManager.getMasterVolume());
 
@@ -1476,9 +1521,9 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
         {
             const double phaseIncrement = sineWaveFrequency * juce::MathConstants<double>::twoPi / sampleRate;
 
-            for (int channel = 0; channel < outputBuffer.getNumChannels(); ++channel)
+            for (int channel = 0; channel < mainBuffer.getNumChannels(); ++channel)
             {
-                float* channelData = outputBuffer.getWritePointer(channel);
+                float* channelData = mainBuffer.getWritePointer(channel);
 
                 for (int i = 0; i < bufferToFill.numSamples; ++i)
                 {
@@ -1489,6 +1534,67 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
             sineWavePhase += phaseIncrement * bufferToFill.numSamples;
             while (sineWavePhase >= juce::MathConstants<double>::twoPi)
                 sineWavePhase -= juce::MathConstants<double>::twoPi;
+        }
+    }
+
+    // ── Input monitor routing ────────────────────────────────────────────────
+    // Added after the pad/seq/metronome mix.  Routing to Out 1-2 sums the monitor
+    // into the main mix; any other output leaves pads/seq on 1-2 untouched.
+    if (monitorActive.load (std::memory_order_relaxed))
+    {
+        const auto* route = JaibaMonitor::find (
+            monitorRouteId.load (std::memory_order_relaxed));
+        const float mv = juce::jlimit (0.0f, 1.0f,
+            monitorVolume.load (std::memory_order_relaxed));
+        const int monN = juce::jmin (bufferToFill.numSamples,
+                                     inputMonitorScratch.getNumSamples());
+
+        if (route != nullptr && mv > 0.0f && monN > 0
+            && inputMonitorScratch.getNumChannels() >= 2)
+        {
+            const float* inL = inputMonitorScratch.getReadPointer (0);
+            const float* inR = inputMonitorScratch.getReadPointer (1);
+            const bool sourceStereo =
+                inputMonitorChR.load (std::memory_order_relaxed) >= 0;
+            const int chA = route->channelA;
+            const int chB = route->channelB;
+            float* outA = (chA >= 0 && chA < outputBuffer.getNumChannels())
+                            ? outputBuffer.getWritePointer (chA) : nullptr;
+            float* outB = (chB >= 0 && chB < outputBuffer.getNumChannels())
+                            ? outputBuffer.getWritePointer (chB) : nullptr;
+
+            if (outA != nullptr && outB != nullptr)
+            {
+                if (sourceStereo)
+                {
+                    for (int i = 0; i < monN; ++i)
+                    {
+                        outA[i] += inL[i] * mv;
+                        outB[i] += inR[i] * mv;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < monN; ++i)
+                    {
+                        outA[i] += inL[i] * mv;
+                        outB[i] += inL[i] * mv;
+                    }
+                }
+            }
+            else if (outA != nullptr)
+            {
+                if (sourceStereo)
+                {
+                    for (int i = 0; i < monN; ++i)
+                        outA[i] += (inL[i] + inR[i]) * 0.5f * mv;
+                }
+                else
+                {
+                    for (int i = 0; i < monN; ++i)
+                        outA[i] += inL[i] * mv;
+                }
+            }
         }
     }
 
@@ -1516,10 +1622,10 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // Uses startSample offset so the scan covers exactly the region JUCE filled.
     {
         float peakL = 0.0f, peakR = 0.0f;
-        const int nCh = outputBuffer.getNumChannels();
-        auto* dataL = outputBuffer.getReadPointer(0);
+        const int nCh = mainBuffer.getNumChannels();
+        auto* dataL = mainBuffer.getReadPointer(0);
         auto* dataR = nCh > 1
-                    ? outputBuffer.getReadPointer(1)
+                    ? mainBuffer.getReadPointer(1)
                     : dataL;
         for (int i = 0; i < bufferToFill.numSamples; ++i)
         {
@@ -1539,12 +1645,12 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     {
         const int n = juce::jmin(bufferToFill.numSamples, 2048);
         float monoBuf[2048];
-        const int nCh = outputBuffer.getNumChannels();
-        auto* left = outputBuffer.getReadPointer(0);
+        const int nCh = mainBuffer.getNumChannels();
+        auto* left = mainBuffer.getReadPointer(0);
 
         if (nCh > 1)
         {
-            auto* right = outputBuffer.getReadPointer(1);
+            auto* right = mainBuffer.getReadPointer(1);
             for (int i = 0; i < n; ++i)
                 monoBuf[i] = (left[i] + right[i]) * 0.5f;
         }
@@ -2005,7 +2111,7 @@ void MainComponent::showAudioDeviceSettings()
 {
     auto* selector = new juce::AudioDeviceSelectorComponent(
         deviceManager,
-        0, 256, 0, 2, true, true, false, false
+        0, 256, 0, 8, true, true, false, false
     );
     
     selector->setSize(500, 400);
@@ -6875,6 +6981,31 @@ void MainComponent::inputGainChanged (float gainDb)
 
     if (configManager != nullptr)
         configManager->saveRecInputGainDb (recInputGainDb);
+}
+
+void MainComponent::monitorChanged (bool on)
+{
+    // Monitor always defaults OFF; this is only changed by the Rec-tab button
+    // (or when entering G-pad transfer mode, which force-disables it).
+    monitorActive.store (on, std::memory_order_relaxed);
+}
+
+void MainComponent::monitorRouteChanged (int routeId)
+{
+    recMonitorRoute = JaibaMonitor::clampId (routeId);
+    monitorRouteId.store (recMonitorRoute, std::memory_order_relaxed);
+
+    if (configManager != nullptr)
+        configManager->saveRecMonitorRoute (recMonitorRoute);
+}
+
+void MainComponent::monitorVolumeChanged (float volume)
+{
+    recMonitorVolume = juce::jlimit (0.0f, 1.0f, volume);
+    monitorVolume.store (recMonitorVolume, std::memory_order_relaxed);
+
+    if (configManager != nullptr)
+        configManager->saveRecMonitorVolume (recMonitorVolume);
 }
 
 

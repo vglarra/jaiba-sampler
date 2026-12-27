@@ -23,6 +23,7 @@
 #include "FftVisualizerView.h"
 #include "Theme.h"
 #include "InputRecorder.h"
+#include "MonitorRouting.h"
 
 class MainComponent : public juce::AudioAppComponent,
                       public juce::Button::Listener,
@@ -443,6 +444,9 @@ private:
     void endRecording() override;
     void inputSourceChanged(int inputSourceId) override;
     void inputGainChanged(float gainDb) override;
+    void monitorChanged(bool on) override;
+    void monitorRouteChanged(int routeId) override;
+    void monitorVolumeChanged(float volume) override;
     void metronomeStandaloneChanged (bool on, double bpm) override;
     void metronomeVolumeChanged     (float vol) override;
     void dropTargetPad(int padIndex) override;
@@ -960,9 +964,19 @@ private:
     std::atomic<float> inputPeakR { 0.0f };
     float recInputGainDb = 0.0f;
 
+    // Rec-tab monitor output (default OFF every launch).
+    std::atomic<bool>  monitorActive { false };
+    std::atomic<int>   monitorRouteId { JaibaMonitor::kDefaultRouteId };
+    std::atomic<float> monitorVolume { 1.0f };
+    int   recMonitorRoute = JaibaMonitor::kDefaultRouteId;
+    float recMonitorVolume = 1.0f;
+    int   activeOutputCount = 2;
+
     // Scratch used to apply gain to capture blocks before writing (never resized
     // from the audio thread; processing chunks to this capacity if needed).
     juce::AudioBuffer<float> inputCaptureScratch { 2, 512 };
+    // Post-gain monitor source copied before the outputs are cleared.
+    juce::AudioBuffer<float> inputMonitorScratch { 2, 512 };
 
     // Cross-thread transport/click atomics
     std::atomic<bool>    metronomeStandalone { false };

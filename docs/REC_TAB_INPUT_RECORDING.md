@@ -59,13 +59,16 @@ capture engine. The selected source is persisted in the app settings as
 
 ## 3. Audio device setup
 
-- On startup the sampler opens **8 analog input channels + 2 output channels**
-  so the user can switch mic/RCA sources without reopening the ALSA device.
+- On startup the sampler opens **8 analog input channels + 8 analog output
+  channels** so the user can switch mic/RCA sources and choose monitor outputs
+  without reopening the ALSA device. Pads, sequencer, click and test tone render
+  only to main outputs 1-2; monitor routing is the only user of outputs 3-8.
 - Older saved audio state has no input device or channel mask. On load it is
   migrated: an empty input device is set to the same full-duplex device as the
-  output, and any explicit input-channel mask is dropped so the requested 8
-  inputs are used. (The ICE1712 hardware capture stream still runs at its fixed
-  12 channels; JUCE only exposes the 8 analog ones to the app.)
+  output, and explicit input/output-channel masks are dropped so the requested
+  8-in/8-out masks are used. (The ICE1712 hardware capture stream still runs at
+  its fixed 12 channels; JUCE only exposes the 8 analog inputs plus 8 analog
+  outputs to the app.)
 - `AudioSourcePlayer` compacts active inputs into buffer channels. With 8
   inputs, buffer channels 0–1 alias the output channels and 2–7 are temporary
   input buffers. Capture copies the selected source **before** the output
@@ -89,6 +92,8 @@ Controls:
   - RCA: `RCA 3-4 (stereo)`, `RCA 3 (mono)`, `RCA 4 (mono)`, and likewise for 5/6 and 7/8
 - **Input meter** (L/R dBFS bars with peak hold and numeric peak readout)
 - **Gain** trim slider (−24…+24 dB, 0.5 dB steps, default 0 dB)
+- **Monitor** toggle (default **OFF** every launch), **output route** combo,
+  and monitor **Vol** slider
 - **Record** / **Stop**
 - **Target pad** selector and **Drop Pad** (destination for the take)
 - Shared **Tap tempo / BPM / Lock / Clr** and **Metro / volume** (also used by
@@ -109,6 +114,28 @@ Controls:
 - Mono source entries drive both meter bars identically; stereo entries drive
   L and R separately.
 - The top-bar device label now shows both input and output channel counts.
+
+### Input monitoring (Rec tab)
+
+- The **Monitor** button is a live on/off switch and always starts **OFF** on
+  each launch (not persisted) to prevent accidental feedback. Selecting a
+  G-pad (transfer mode) also forces it off because those controls are hidden.
+- **Monitor out** routes the selected input (post input **Gain**) to:
+  - `Out 1-2 (main)` — sums the monitor signal into the normal pads/seq mix on
+    outputs 1-2 (useful for adding a mic to the mix)
+  - `Out 3-4`, `Out 5-6`, `Out 7-8` — stereo monitor pairs; pads/seq stay on
+    outputs 1-2 untouched
+  - `Out 1 (mono)` … `Out 8 (mono)` — a single mono output channel
+- For a mono source on a stereo-pair route the signal is duplicated to both
+  outputs; a stereo source on a mono route is summed L+R at ×0.5.
+- The monitor **Vol** slider controls only the monitor level (0–100%); it does
+  not affect the recorded WAV, pad/seq mix, or input meter. Route and volume
+  are persisted (`recMonitorRoute`, `recMonitorVolume`).
+- Monitoring is independent of recording: it works with or without Record
+  armed. It is added to the final output mix only when the Monitor button is on.
+- The device is opened with all **8 analog outputs active** so pads/seq/click
+  render to **main 1-2** while monitor can use any pair/single output. Outputs
+  3-8 stay silent unless monitor is routed there.
 
 Recording flow:
 

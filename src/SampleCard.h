@@ -13,6 +13,7 @@
 #include "SequencerGrid.h"
 #include "InputRecorder.h"
 #include "InputMeter.h"
+#include "MonitorRouting.h"
 
 // Forward declaration — EQDisplay is defined after WaveformViewport, before SampleCard.
 class EQDisplay;
@@ -2447,10 +2448,10 @@ juce::TextButton::ConnectedOnRight);
         const bool seqTabActive = (activeTab == 4);
         // The ADSR tab gives its knobs more room by shrinking the waveform,
         // EQ splits 50/50, the Seq tab hides the waveform entirely.
-        // Rec tab has three control rows (source/transport, metro/tap, meter/gain),
-        // so it reserves a little more height than the old single-extra-row layout.
+        // Rec tab has four control rows (source/transport, metro/tap, meter/gain,
+        // monitor), so it reserves more height than the other tabs.
         const int nonWaveOverhead = ((activeTab == 0 || activeTab == 1) ? 258
-                                      : (activeTab == 3 ? 230 : 206)) + editBannerH;
+                                      : (activeTab == 3 ? 254 : 206)) + editBannerH;
 
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
@@ -3560,6 +3561,10 @@ juce::TextButton::ConnectedOnRight);
         virtual void inputSourceChanged(int inputSourceId) = 0;
         // Rec tab input gain changed (dB, −24…+24).
         virtual void inputGainChanged(float gainDb) = 0;
+        // Monitor output enable / route / volume.
+        virtual void monitorChanged(bool on) = 0;
+        virtual void monitorRouteChanged(int routeId) = 0;
+        virtual void monitorVolumeChanged(float volume) = 0;
         // Standalone metronome toggle — independent of recording.
         virtual void metronomeStandaloneChanged(bool on, double bpm) = 0;
         // Metronome volume — 0.0 (silent) to 1.0 (full).
@@ -5610,6 +5615,70 @@ void adjustPitchUp()
             gainValueLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(gainValueLabel);
 
+            // ----- Monitor output (row 4) -----
+            monitorButton.setButtonText("Monitor");
+            monitorButton.setClickingTogglesState(true);
+            monitorButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+            monitorButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00CF7F));
+            monitorButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
+            monitorButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            monitorButton.setTooltip("Monitor the selected input on the chosen output. "
+                                     "OFF by default to prevent feedback.");
+            monitorButton.onClick = [this]
+            {
+                const bool on = monitorButton.getToggleState();
+                setStatus(on ? "Monitor ON" : "Monitor OFF");
+                owner.listeners.call([on](Listener& l) { l.monitorChanged(on); });
+            };
+            addAndMakeVisible(monitorButton);
+
+            for (int i = 0; i < JaibaMonitor::kNumRoutes; ++i)
+                monitorOutCombo.addItem(JaibaMonitor::kRoutes[i].label,
+                                        JaibaMonitor::kRoutes[i].id + 1);
+            monitorOutCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF2A2A2A));
+            monitorOutCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFCECECE));
+            monitorOutCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0xFF4A4A4A));
+            monitorOutCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFFCECECE));
+            monitorOutCombo.setSelectedId(JaibaMonitor::kDefaultRouteId + 1,
+                                          juce::dontSendNotification);
+            monitorOutCombo.setTooltip("Monitor output destination. "
+                                       "Out 1-2 (main) adds to the pad mix; "
+                                       "other outputs leave pads on 1-2.");
+            monitorOutCombo.onChange = [this]
+            {
+                const int id = getMonitorRoute();
+                owner.listeners.call([id](Listener& l) { l.monitorRouteChanged(id); });
+            };
+            addAndMakeVisible(monitorOutCombo);
+
+            monitorVolumeLabel.setText("Vol", juce::dontSendNotification);
+            monitorVolumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            monitorVolumeLabel.setFont(juce::Font(11.0f));
+            monitorVolumeLabel.setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(monitorVolumeLabel);
+
+            monitorVolumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+            monitorVolumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            monitorVolumeSlider.setRange(0.0, 1.0, 0.01);
+            monitorVolumeSlider.setValue(1.0, juce::dontSendNotification);
+            monitorVolumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF3A3A3A));
+            monitorVolumeSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00CF7F));
+            monitorVolumeSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFCECECE));
+            monitorVolumeSlider.setTooltip("Monitor output volume (does not affect recording or pads)");
+            monitorVolumeSlider.onValueChange = [this]
+            {
+                const float v = (float) monitorVolumeSlider.getValue();
+                updateMonitorVolumeLabel(v);
+                owner.listeners.call([v](Listener& l) { l.monitorVolumeChanged(v); });
+            };
+            addAndMakeVisible(monitorVolumeSlider);
+
+            monitorVolumeValue.setText("100%", juce::dontSendNotification);
+            monitorVolumeValue.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            monitorVolumeValue.setFont(juce::Font(11.0f, juce::Font::bold));
+            monitorVolumeValue.setJustificationType(juce::Justification::centredRight);
+            addAndMakeVisible(monitorVolumeValue);
+
             // ----- Tap Tempo -----
             tapButton.setButtonText("Tap");
             tapButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A3A00));
@@ -5809,6 +5878,32 @@ void adjustPitchUp()
                 sourceCombo.setSelectedId(id + 1, juce::dontSendNotification);
         }
 
+        // Monitor output enable (always OFF at launch), route and volume.
+        void setMonitorOn(bool on)
+        {
+            monitorButton.setToggleState (on, juce::dontSendNotification);
+        }
+        bool getMonitorOn() const { return monitorButton.getToggleState(); }
+
+        int getMonitorRoute() const
+        {
+            return JaibaMonitor::clampId (monitorOutCombo.getSelectedId() - 1);
+        }
+        void setMonitorRoute(int routeId)
+        {
+            const int id = JaibaMonitor::clampId (routeId);
+            if (monitorOutCombo.getSelectedId() != id + 1)
+                monitorOutCombo.setSelectedId (id + 1, juce::dontSendNotification);
+        }
+
+        float getMonitorVolume() const { return (float) monitorVolumeSlider.getValue(); }
+        void setMonitorVolume(float volume)
+        {
+            const double v = juce::jlimit (0.0, 1.0, (double) volume);
+            monitorVolumeSlider.setValue (v, juce::dontSendNotification);
+            updateMonitorVolumeLabel ((float) v);
+        }
+
         // Rec tab input gain (dB, −24…+24).  setInputGain is silent so restoring
         // a saved value never fires inputGainChanged back.
         float getInputGain() const { return (float) gainSlider.getValue(); }
@@ -5854,6 +5949,12 @@ void adjustPitchUp()
         // selector chooses the kit pad to copy into the selected G pad.
         void setGlobalPadMode(bool enabled, int gPadIdx = -1)
         {
+            if (enabled && monitorButton.getToggleState())
+            {
+                monitorButton.setToggleState(false, juce::dontSendNotification);
+                owner.listeners.call([](Listener& l) { l.monitorChanged(false); });
+            }
+
             isGlobalPadMode = enabled;
             globalPadTarget = gPadIdx;
 
@@ -5866,6 +5967,11 @@ void adjustPitchUp()
             gainLabel     .setVisible(!enabled);
             gainSlider    .setVisible(!enabled);
             gainValueLabel.setVisible(!enabled);
+            monitorButton .setVisible(!enabled);
+            monitorOutCombo.setVisible(!enabled);
+            monitorVolumeLabel.setVisible(!enabled);
+            monitorVolumeSlider.setVisible(!enabled);
+            monitorVolumeValue.setVisible(!enabled);
             transferButton.setVisible( enabled);
 
             sourceCombo.setEnabled(!enabled && !isRecordingActive);
@@ -5945,6 +6051,18 @@ void adjustPitchUp()
             gainLabel.setBounds(row3.removeFromRight(34));
             row3.removeFromRight(6);
             inputMeter.setBounds(row3);
+
+            // ---- Row 4: Monitor toggle | Monitor output route | volume ----
+            area.removeFromTop(kGap);
+            auto row4 = area.removeFromTop(kRowH);
+            monitorButton.setBounds(row4.removeFromLeft(64).withSizeKeepingCentre(62, kRowH));
+            row4.removeFromLeft(4);
+            monitorOutCombo.setBounds(row4.removeFromLeft(160).withSizeKeepingCentre(160, kRowH));
+            row4.removeFromLeft(8);
+            monitorVolumeLabel.setBounds(row4.removeFromLeft(26));
+            monitorVolumeSlider.setBounds(row4.removeFromLeft(100).withSizeKeepingCentre(100, kRowH));
+            row4.removeFromLeft(4);
+            monitorVolumeValue.setBounds(row4.removeFromLeft(44));
         }
 
     private:
@@ -5963,6 +6081,11 @@ void adjustPitchUp()
         juce::Label      gainLabel;
         juce::Slider     gainSlider;
         juce::Label      gainValueLabel;
+        juce::TextButton monitorButton;
+        juce::ComboBox   monitorOutCombo;
+        juce::Label      monitorVolumeLabel;
+        juce::Slider     monitorVolumeSlider;
+        juce::Label      monitorVolumeValue;
         juce::Label      targetPadLabel;
         juce::TextButton targetPadMinusButton;
         juce::TextButton targetPadPlusButton;
@@ -5999,6 +6122,12 @@ void adjustPitchUp()
             const juce::String sign = db > 0.0f ? "+" : "";
             gainValueLabel.setText (sign + juce::String (db, 1) + " dB",
                                     juce::dontSendNotification);
+        }
+
+        void updateMonitorVolumeLabel(float volume)
+        {
+            monitorVolumeValue.setText (juce::String (juce::roundToInt (volume * 100.0f)) + "%",
+                                        juce::dontSendNotification);
         }
 
         static void styleCompact(juce::TextButton& btn, const juce::String& text)
@@ -6536,6 +6665,24 @@ public:
     {
         if (recContent != nullptr)
             recContent->setInputGain(gainDb);
+    }
+
+    // Rec tab monitor controls (route/volume restored from config; monitor
+    // enable is always OFF at launch for safety).
+    void setRecMonitorOn(bool on)
+    {
+        if (recContent != nullptr)
+            recContent->setMonitorOn(on);
+    }
+    void setRecMonitorRoute(int routeId)
+    {
+        if (recContent != nullptr)
+            recContent->setMonitorRoute(routeId);
+    }
+    void setRecMonitorVolume(float volume)
+    {
+        if (recContent != nullptr)
+            recContent->setMonitorVolume(volume);
     }
 
     // Wire the live post-gain input peak atomics into the Rec-tab dB meter.

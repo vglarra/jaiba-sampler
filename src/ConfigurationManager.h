@@ -371,6 +371,30 @@ public:
         return (float) propertiesFile->getDoubleValue("recInputGainDb", 0.0);
     }
 
+    // Rec tab monitor output route + volume (the Monitor toggle itself always
+    // starts OFF at launch to avoid unexpected feedback).
+    void saveRecMonitorRoute(int routeId)
+    {
+        propertiesFile->setValue("recMonitorRoute", routeId);
+        flush();
+    }
+
+    int getRecMonitorRoute()
+    {
+        return propertiesFile->getIntValue("recMonitorRoute", 1);
+    }
+
+    void saveRecMonitorVolume(float volume)
+    {
+        propertiesFile->setValue("recMonitorVolume", (double) volume);
+        flush();
+    }
+
+    float getRecMonitorVolume()
+    {
+        return (float) propertiesFile->getDoubleValue("recMonitorVolume", 1.0);
+    }
+
     int getMidiNote()
     {
         return propertiesFile->getIntValue("midiNote", 60);
