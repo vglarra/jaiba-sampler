@@ -31,6 +31,11 @@ target_sources(JaibaSampler
         src/InputMeter.h
         src/MonitorRouting.h
         src/LiveWaveform.h
+        src/LooperEngine.h
+        src/LoopTempoEstimator.h
+        src/LooperControlPanel.h
+        src/LooperLibrary.h
+        src/LooperStorage.h
         src/Sequencer.h
         src/SequencerGrid.h
         src/SequencerEngine.h

@@ -15,6 +15,7 @@
 #include "InputMeter.h"
 #include "MonitorRouting.h"
 #include "LiveWaveform.h"
+#include "LooperControlPanel.h"
 
 // Forward declaration — EQDisplay is defined after WaveformViewport, before SampleCard.
 class EQDisplay;
@@ -1751,6 +1752,43 @@ juce::TextButton::ConnectedOnRight);
         seqTabButton.onClick = [this] { setActiveTab(4); };
         addAndMakeVisible(seqTabButton);
 
+        // ===== LOOPER TAB (single stereo loop track) =====
+        setupTab(looperTabButton, false);
+        looperTabButton.onClick = [this] { setActiveTab(5); };
+        addAndMakeVisible(looperTabButton);
+
+        looperContent = std::make_unique<LooperControlPanel>();
+        looperContent->onLoopRec = [this] { listeners.call([](Listener& l) { l.looperStartRequested(); }); };
+        looperContent->onStop    = [this] { listeners.call([](Listener& l) { l.looperStopRequested(); }); };
+        looperContent->onPlay    = [this] { listeners.call([](Listener& l) { l.looperPlayRequested(); }); };
+        looperContent->onClear   = [this] { listeners.call([](Listener& l) { l.looperClearRequested(); }); };
+        looperContent->onVolumeChanged = [this] (float v)
+        {
+            listeners.call([v](Listener& l) { l.looperVolumeChanged(v); });
+        };
+        looperContent->onSourceChanged = [this] (int mode)
+        {
+            listeners.call([mode](Listener& l) { l.looperSourceChanged(mode); });
+        };
+        looperContent->onStoreRequested = [this]
+        {
+            listeners.call([](Listener& l) { l.looperStoreRequested(); });
+        };
+        looperContent->onLoadRequested = [this] (int kind, int index)
+        {
+            listeners.call([kind, index](Listener& l) { l.looperLoadRequested(kind, index); });
+        };
+        looperContent->onLoopSelected = [this] (int kind, int index)
+        {
+            listeners.call([kind, index](Listener& l) { l.looperLoopSelected(kind, index); });
+        };
+        looperContent->onDeleteRequested = [this] (int kind, int index)
+        {
+            listeners.call([kind, index](Listener& l) { l.looperDeleteRequested(kind, index); });
+        };
+        looperContent->setVisible(false);
+        addAndMakeVisible(*looperContent);
+
         // Touch-sized < / > to step through the tab pages without hitting a
         // specific (small) tab button.
         for (auto* nav : { &tabPrevButton, &tabNextButton })
@@ -2452,9 +2490,11 @@ juce::TextButton::ConnectedOnRight);
         //  Other tabs → waveform fills card, leaving fixed control rows below.
         //    Total overhead = 200px (adds 3 control rows+gaps = 80px)
         constexpr int kMinWaveformH = 80;
-        // The Seq tab needs the vertical space for its 16-row grid, so the
-        // waveform is dropped entirely while it is active (restored on other tabs).
+        // The Seq tab needs the vertical space for its 16-row grid, and the
+        // Looper tab uses the full tab area for loop controls, so the waveform
+        // is dropped entirely on those tabs (restored on other tabs).
         const bool seqTabActive = (activeTab == 4);
+        const bool hideWaveform = seqTabActive || (activeTab == 5);
         // The ADSR tab gives its knobs more room by shrinking the waveform,
         // EQ splits 50/50, the Seq tab hides the waveform entirely.
         // Rec tab has four control rows (source/transport, metro/tap, meter/gain,
@@ -2465,7 +2505,7 @@ juce::TextButton::ConnectedOnRight);
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
             ? juce::jmax(kMinWaveformH, (int) ((getHeight() - 126 - editBannerH) * (expandedView ? 0.42 : 0.5)))
-            : (seqTabActive ? 0 : juce::jmax(kMinWaveformH, getHeight() - nonWaveOverhead));
+            : (hideWaveform ? 0 : juce::jmax(kMinWaveformH, getHeight() - nonWaveOverhead));
         
         // ===== CRITICAL FIX #1: Reserve scrollbar space in viewport bounds =====
         // Viewport needs extra height to accommodate scrollbar without squishing content
@@ -2567,13 +2607,15 @@ juce::TextButton::ConnectedOnRight);
             applyTabStyle(eqTabButton,       activeTab == 2);
             applyTabStyle(recTabButton,      activeTab == 3);
             applyTabStyle(seqTabButton,      activeTab == 4);
-            // Widths trimmed from the original 80/80/80/60 to make room for the Seq
-            // tab without colliding with the EQ controls docked on the right.
+            applyTabStyle(looperTabButton,   activeTab == 5);
+            // Widths trimmed to fit all tabs without colliding with controls
+            // docked on the right of the tab bar.
             controlsTabButton.setBounds(tabBar.removeFromLeft(104).reduced(1, 3));
             adsrTabButton.setBounds    (tabBar.removeFromLeft(80).reduced(1, 3));
             eqTabButton.setBounds      (tabBar.removeFromLeft(68).reduced(1, 3));
             recTabButton.setBounds     (tabBar.removeFromLeft(68).reduced(1, 3));
             seqTabButton.setBounds     (tabBar.removeFromLeft(68).reduced(1, 3));
+            looperTabButton.setBounds  (tabBar.removeFromLeft(68).reduced(1, 3));
             // Choke group — always visible at the far right of the tab bar.
             chokeButton.setBounds(tabBar.removeFromRight(64).reduced(1, 3));
 
@@ -2622,6 +2664,8 @@ juce::TextButton::ConnectedOnRight);
             recContent->setBounds(tabContentArea);
         else if (activeTab == 4 && seqContent != nullptr)
             seqContent->setBounds(tabContentArea);
+        else if (activeTab == 5 && looperContent != nullptr)
+            looperContent->setBounds(tabContentArea);
 
         if (activeTab == 0)
         {
@@ -3585,6 +3629,17 @@ juce::TextButton::ConnectedOnRight);
         virtual void metronomeVolumeChanged(float vol) = 0;
         // Drop/clear a kit pad (also used by G-pad transfer mode).
         virtual void dropTargetPad(int padIndex) = 0;
+        // Looper tab — single stereo loop track.
+        virtual void looperStartRequested() = 0;
+        virtual void looperStopRequested() = 0;
+        virtual void looperPlayRequested() = 0;
+        virtual void looperClearRequested() = 0;
+        virtual void looperVolumeChanged(float volume) = 0;
+        virtual void looperSourceChanged(int mode) = 0;
+        virtual void looperStoreRequested() = 0;
+        virtual void looperLoadRequested(int kind, int index) = 0;
+        virtual void looperLoopSelected(int kind, int index) = 0;
+        virtual void looperDeleteRequested(int kind, int index) = 0;
     };
     
     void addListener(Listener* listener)
@@ -6497,7 +6552,7 @@ void adjustPitchUp()
     };
 
     // ===== TAB BAR =====
-    int activeTab = 0;  // 0=Controls, 1=ADSR, 2=EQ, 3=Rec, 4=Seq
+    int activeTab = 0;  // 0=Controls, 1=ADSR, 2=EQ, 3=Rec, 4=Seq, 5=Loop
     int controlsPage = 0;  // 0=Pitch, 1=Play, 2=Markers (< > page the Controls tab)
     static constexpr int kNumControlsPages = 3;
     juce::TextButton tabPrevButton     { "<" };
@@ -6507,6 +6562,7 @@ void adjustPitchUp()
     TerminalTabButton eqTabButton       { "EQ" };
     TerminalTabButton recTabButton      { "Rec" };
     TerminalTabButton seqTabButton      { "Seq" };
+    TerminalTabButton looperTabButton   { "Loop" };
 
     // Waveform zoom buttons (touch): +/- amplitude on the right edge,
     // +/- wave length along the bottom edge.
@@ -6520,6 +6576,7 @@ void adjustPitchUp()
     juce::Label      eqPlaceholderLabel;
     std::unique_ptr<RecControlPanel> recContent;
     std::unique_ptr<SeqControlPanel> seqContent;
+    std::unique_ptr<LooperControlPanel> looperContent;
 
     // ===== ADSR ENVELOPE CONTROLS =====
     bool   adsrEnabled       = false;
@@ -6833,7 +6890,7 @@ void adjustPitchUp()
 
     void setActiveTab(int tab)
     {
-        activeTab = juce::jlimit(0, 4, tab);
+        activeTab = juce::jlimit(0, 5, tab);
         resized();
         repaint();  // Force full redraw — clears ghost outlines left by hidden tab components
         listeners.call([this](Listener& l) { l.activeTabChanged(activeTab); });
@@ -6881,7 +6938,7 @@ public:
     // Quiet restore from session — no listener fired.
     void setActiveTabQuiet(int tab)
     {
-        activeTab = juce::jlimit(0, 4, tab);
+        activeTab = juce::jlimit(0, 5, tab);
         resized();
         repaint();  // Force full redraw — clears ghost outlines left by hidden tab components
     }
@@ -6925,6 +6982,36 @@ public:
     {
         if (recContent != nullptr)
             recContent->setStatus(msg);
+    }
+
+    // Looper tab status pushed by MainComponent's UI timer.
+    void setLooperStatus (bool recording, bool playing, bool hasLoop, bool analyzing,
+                          double recSeconds, double loopSeconds, double bpm,
+                          double progress, const juce::String& inputName)
+    {
+        if (looperContent != nullptr)
+            looperContent->setStatus (recording, playing, hasLoop, analyzing,
+                                      recSeconds, loopSeconds, bpm, progress, inputName);
+    }
+
+    void setLooperVolume (float volume)
+    {
+        if (looperContent != nullptr)
+            looperContent->setVolume (volume);
+    }
+
+    void setLooperSourceMode (int mode)
+    {
+        if (looperContent != nullptr)
+            looperContent->setSourceMode (mode);
+    }
+
+    void setLooperLibrary (const juce::String& bankLabel,
+                           const std::vector<LooperListItem>& items,
+                           int activeRow, bool storeEnabled)
+    {
+        if (looperContent != nullptr)
+            looperContent->setLibrary (bankLabel, items, activeRow, storeEnabled);
     }
 
     // Sync the Rec tab's destination label to the currently selected bank pad.
@@ -7301,6 +7388,10 @@ private:
         // Seq tab content
         if (seqContent != nullptr)
             seqContent->setVisible(activeTab == 4);
+
+        // Looper tab content
+        if (looperContent != nullptr)
+            looperContent->setVisible(activeTab == 5);
     }
 
     // Footer readout: horizontal (time) and vertical (amplitude) zoom.

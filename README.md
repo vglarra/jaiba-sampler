@@ -79,6 +79,13 @@ cmake --build build --config Debug
   including a stereo Mic 1-2 pair), with a live recording waveform view, a live
   L/R dBFS input meter, −24…+24 dB input gain trim, and default-off input
   monitoring to any output pair/single or summed into main 1-2
+- **Looper tab**: single stereo loop track with selectable `Rec input`,
+  `Sampler mix` (pads/seq), or `Input + Sampler` source, free-form Loop Rec →
+  Stop with automatic loop playback, loop volume, and automatic BPM estimation
+  that updates the active tempo. Per-bank unsaved working loop survives
+  restarts, named loops can be stored per bank, and a playing loop keeps
+  running across bank switches until stopped (see
+  [`docs/LOOPER_TAB.md`](docs/LOOPER_TAB.md))
 - MIDI input handling
 - Sample playback with looping
 - ADSR envelope

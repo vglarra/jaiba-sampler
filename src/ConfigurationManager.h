@@ -371,6 +371,29 @@ public:
         return (float) propertiesFile->getDoubleValue("recInputGainDb", 0.0);
     }
 
+    // Looper tab source mode (0 = Rec input, 1 = Sampler mix, 2 = both) and level.
+    void saveLooperSourceMode(int mode)
+    {
+        propertiesFile->setValue("looperSourceMode", mode);
+        flush();
+    }
+
+    int getLooperSourceMode()
+    {
+        return propertiesFile->getIntValue("looperSourceMode", 2);
+    }
+
+    void saveLooperVolume(float volume)
+    {
+        propertiesFile->setValue("looperVolume", (double) volume);
+        flush();
+    }
+
+    float getLooperVolume()
+    {
+        return (float) propertiesFile->getDoubleValue("looperVolume", 1.0);
+    }
+
     // Rec tab monitor output route + volume (the Monitor toggle itself always
     // starts OFF at launch to avoid unexpected feedback).
     void saveRecMonitorRoute(int routeId)

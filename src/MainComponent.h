@@ -25,6 +25,7 @@
 #include "InputRecorder.h"
 #include "MonitorRouting.h"
 #include "LiveWaveform.h"
+#include "LooperEngine.h"
 
 class MainComponent : public juce::AudioAppComponent,
                       public juce::Button::Listener,
@@ -454,6 +455,33 @@ private:
     void dropTargetPadWithCallback(int padIndex, std::function<void()> onDropComplete);
     void executeDropPad(int padIdx);  // runs the actual drop after file-disposition dialogs
 
+    // Looper tab (single stereo loop track).
+    void looperStartRequested() override;
+    void looperStopRequested() override;
+    void looperPlayRequested() override;
+    void looperClearRequested() override;
+    void looperVolumeChanged(float volume) override;
+    void looperSourceChanged(int mode) override;
+    void looperStoreRequested() override;
+    void looperLoadRequested(int kind, int index) override;
+    void looperLoopSelected(int kind, int index) override;
+    void looperDeleteRequested(int kind, int index) override;
+    void updateLooperUi();
+    void applyLooperTempo(double bpm);
+
+    // Looper per-bank temp/named loop persistence + loading.
+    juce::File ensureBankLooperKitFile(int bankIdx);
+    bool writeBankLooperMetadata(int bankIdx);
+    void saveLooperTempForTake(const juce::AudioBuffer<float>& snapshot, double sr);
+    void loadBankLoopNow(int bankIdx);
+    void requestBankLoopLoad(int bankIdx);
+    void processPendingLooperLoad();
+    void clearLiveLooperInfo();
+    void promptStoreLoop();
+    void storeCurrentLoop(const juce::String& name, int targetBank);
+    void promptDeleteLoop(int kind, int index);
+    void deleteNamedLoop(int bankIdx, int index);
+
     //==============================================================================
     // MIDI Learn handling
     void handleMidiLearn(int noteNumber, int channel);
@@ -768,6 +796,20 @@ private:
     void checkOneShotTailDone();
 
     //==============================================================================
+    // Looper UI polling — status labels, loop progress, and taking the tempo
+    // analysis snapshot when a recording finishes.
+    class LooperTimer : public juce::Timer
+    {
+    public:
+        LooperTimer(MainComponent& owner) : mainOwner(owner) {}
+        void timerCallback() override { mainOwner.updateLooperUi(); }
+    private:
+        MainComponent& mainOwner;
+    };
+
+    LooperTimer looperTimer;
+
+    //==============================================================================
     // MNFreeze — MIDI Note Freeze: per-pad tracking so any pad's freeze keeps
     // working independently of which pad is currently selected in the UI.
     // Atomics are written on the MIDI callback thread; non-atomic fields are
@@ -982,6 +1024,22 @@ private:
     // Live peak bins accumulated by the audio thread while recording and read
     // by the WaveformComponent to draw the take in progress.
     LiveRecordingWaveform liveRecordingWaveform;
+
+    // Looper tab — single stereo loop track.
+    LooperEngine looperEngine;
+    juce::AudioBuffer<float> looperInputScratch { 2, 512 };
+    juce::AudioBuffer<float> looperSamplerScratch { 2, 512 };
+    std::atomic<int>    looperSourceMode { LooperSourceMode::kDefault };
+    std::atomic<double> looperDetectedBpm { 0.0 };
+    bool  looperAnalysisPending = false;
+    int   looperAnalysisToken   = 0;
+    int   looperLastRevision    = 0;
+    float looperVolume          = 1.0f; // playback level
+    int   looperRecordingBank   = 0;    // bank active when Loop Rec was pressed
+    int   looperLiveBank        = -1;   // bank that owns the currently loaded/playing loop
+    int   looperLiveKind        = 0;    // 0 none, 1 temp, 2 named
+    int   looperLiveNamedIndex  = -1;   // index in owner bank's loops when kind == 2
+    int   looperPendingLoadBank = -1;   // deferred bank loop load once stopped/idle
 
     // Cross-thread transport/click atomics
     std::atomic<bool>    metronomeStandalone { false };

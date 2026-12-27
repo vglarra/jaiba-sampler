@@ -5,6 +5,7 @@
 #include <juce_core/juce_core.h>
 #include "PadSettings.h"
 #include "Sequencer.h"
+#include "LooperLibrary.h"
 
 //==============================================================================
 // A named, portable tempo owned by the session — i.e. a "song".  Banks point at
@@ -36,6 +37,7 @@ struct GjmBank
     int                         tempoGroup = 0;   // index into tempoSources; kKitTempo = the kit's own
     bool                        isReady = false;
     bool                        isDirty = false;  // unsaved edits to this bank's kit (not persisted)
+    LooperBankState             looper;         // per-bank temp + named loop library
 
     GjmBank()
     {
@@ -53,6 +55,7 @@ struct GjmBank
         isDirty = false;
         tempoGroup = TempoSourceDefaults::kDefaultIndex;
         sequence = SeqPattern{};
+        looper.reset();
         for (int i = 0; i < 16; ++i) { pads[i] = PadSettings{}; pads[i].padIndex = i; }
     }
 };
@@ -63,6 +66,7 @@ struct KitData
 {
     std::array<PadSettings, 16> pads;
     SeqPattern                  sequence;
+    LooperBankState             looper;
 
     KitData()
     {
@@ -216,6 +220,10 @@ public:
             {
                 result.sequence.loadFromXml (*padEl);
             }
+            else if (tag == "Looper")
+            {
+                result.looper.loadFromXml (*padEl);
+            }
         }
         return result;
     }
@@ -351,6 +359,7 @@ public:
         auto kit     = parseKit (juce::File (b.kitFilePath));
         b.pads       = std::move (kit.pads);
         b.sequence   = std::move (kit.sequence);
+        b.looper     = std::move (kit.looper);
         b.isReady    = true;
     }
 
@@ -453,6 +462,7 @@ public:
 
         // The sequencer is session-global now, so a bank kit no longer stores a
         // <Sequencer>.  parseKit() still reads one for one-time migration.
+        b.looper.saveToXml (*root);
         root->writeTo (kitFile);
         b.isReady = true;
         return kitFile;

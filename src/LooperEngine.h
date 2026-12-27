@@ -1,0 +1,396 @@
+#pragma once
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <vector>
+#include <juce_audio_basics/juce_audio_basics.h>
+
+//==============================================================================
+// Single stereo loop track for the Looper tab.
+//
+// Recording and playback are driven by an audio-thread state machine:
+//   Idle -> Recording -> (Stop request) -> Playing -> ... -> Idle
+// Message thread requests transitions through requestedState; the audio thread
+// owns writePos/playPos/loopLength and publishes read-only snapshots through
+// atomics.  The loop buffer itself is allocated once in prepare() (message
+// thread, audio stopped) and is never resized from the audio callback.
+//
+// Input samples passed to process() are already post-gain.  Playback is added
+// to the front two channels of the supplied main mix buffer (pads/seq bus).
+//==============================================================================
+class LooperEngine
+{
+public:
+    enum State
+    {
+        Idle = 0,
+        Recording = 1,
+        Playing = 2
+    };
+
+    static constexpr double kMaxLoopSeconds = 120.0;
+
+    LooperEngine() = default;
+
+    // Called from MainComponent::prepareToPlay (audio stopped).  Allocates the
+    // maximum loop storage for the current device sample rate.
+    void prepare (double newSampleRate)
+    {
+        if (newSampleRate <= 0.0)
+            newSampleRate = 48000.0;
+
+        if (loopBuffer.getNumSamples() > 0
+            && std::abs (sampleRate - newSampleRate) < 0.5)
+            return;
+
+        sampleRate = newSampleRate;
+        maxSamples = juce::jmax (1, (int) std::ceil (kMaxLoopSeconds * sampleRate));
+        loopBuffer.setSize (2, maxSamples, false, false, false);
+
+        state = Idle;
+        writePos = 0;
+        playPos = 0;
+        loopLength = 0;
+        clearRequested.store (false, std::memory_order_relaxed);
+        requestedState.store ((int) Idle, std::memory_order_release);
+        publishedState.store ((int) Idle, std::memory_order_release);
+        publishedLoopLength.store (0, std::memory_order_relaxed);
+        publishedWritePos.store (0, std::memory_order_relaxed);
+        publishedPlayPos.store (0, std::memory_order_relaxed);
+        publishedTakeRevision.store (0, std::memory_order_release);
+    }
+
+    // ---- message-thread transport requests --------------------------------
+    void startRecording()
+    {
+        clearRequested.store (false, std::memory_order_relaxed);
+        requestedState.store ((int) Recording, std::memory_order_release);
+    }
+
+    // Stops recording; the audio thread finalises the loop and immediately
+    // switches to auto-loop playback on the next block.
+    void stopRecording()
+    {
+        requestedState.store ((int) Playing, std::memory_order_release);
+    }
+
+    void stopPlayback()
+    {
+        requestedState.store ((int) Idle, std::memory_order_release);
+    }
+
+    // Replays the existing loop from the start.
+    void playLoop()
+    {
+        if (getLoopLengthSamples() > 0)
+            requestedState.store ((int) Playing, std::memory_order_release);
+    }
+
+    void clearLoop()
+    {
+        clearRequested.store (true, std::memory_order_relaxed);
+        requestedState.store ((int) Idle, std::memory_order_release);
+    }
+
+    void setVolume (float v)
+    {
+        volume.store (juce::jlimit (0.0f, 1.0f, v), std::memory_order_relaxed);
+    }
+
+    // ---- audio-thread processing -------------------------------------------
+    // inL/inR: post-gain selected-input samples for this block.
+    // mainMix:  front two channels are the pad/seq main bus where loop playback is added.
+    void process (juce::AudioBuffer<float>& mainMix,
+                  const float* inL, const float* inR, int numSamples) noexcept
+    {
+        if (numSamples <= 0 || loopBuffer.getNumSamples() <= 0)
+            return;
+
+        const int req = requestedState.load (std::memory_order_acquire);
+        const bool clearNow = clearRequested.load (std::memory_order_relaxed);
+
+        if (clearNow)
+        {
+            clearRequested.store (false, std::memory_order_relaxed);
+            loopLength = 0;
+            playPos = 0;
+            writePos = 0;
+            publishedLoopLength.store (0, std::memory_order_relaxed);
+            publishedWritePos.store (0, std::memory_order_relaxed);
+            publishedPlayPos.store (0, std::memory_order_relaxed);
+        }
+
+        if (req != (int) state)
+        {
+            if (req == (int) Recording)
+            {
+                state = Recording;
+                writePos = 0;
+                playPos = 0;
+                loopLength = 0;
+                publishedLoopLength.store (0, std::memory_order_release);
+                publishedWritePos.store (0, std::memory_order_relaxed);
+                publishedPlayPos.store (0, std::memory_order_relaxed);
+                publishedState.store ((int) Recording, std::memory_order_release);
+            }
+            else if (req == (int) Playing)
+            {
+                if (state == Recording)
+                {
+                    finishRecording();
+                }
+                else
+                {
+                    if (loopLength > 0)
+                    {
+                        state = Playing;
+                        playPos = 0;
+                        publishedPlayPos.store (0, std::memory_order_relaxed);
+                        publishedState.store ((int) Playing, std::memory_order_release);
+                    }
+                    else
+                    {
+                        state = Idle;
+                        publishedState.store ((int) Idle, std::memory_order_release);
+                    }
+                }
+            }
+            else
+            {
+                state = Idle;
+                publishedState.store ((int) Idle, std::memory_order_release);
+            }
+        }
+
+        if (state == Recording)
+        {
+            const int cap = loopBuffer.getNumSamples();
+            const int toWrite = juce::jmin (numSamples, cap - writePos);
+
+            if (toWrite > 0 && inL != nullptr)
+            {
+                float* dstL = loopBuffer.getWritePointer (0);
+                float* dstR = loopBuffer.getNumChannels() > 1
+                                ? loopBuffer.getWritePointer (1) : dstL;
+                const bool hasR = (inR != nullptr);
+
+                for (int i = 0; i < toWrite; ++i)
+                {
+                    const float l = inL[i];
+                    dstL[writePos + i] = l;
+                    dstR[writePos + i] = hasR ? inR[i] : l;
+                }
+
+                writePos += toWrite;
+            }
+
+            publishedWritePos.store (writePos, std::memory_order_relaxed);
+
+            if (writePos >= cap)
+                finishRecording();
+        }
+        else if (state == Playing && loopLength > 0)
+        {
+            const float vol = volume.load (std::memory_order_relaxed);
+            if (vol > 0.0f)
+            {
+                const float* srcL = loopBuffer.getReadPointer (0);
+                const float* srcR = loopBuffer.getNumChannels() > 1
+                                      ? loopBuffer.getReadPointer (1) : srcL;
+                float* dstL = mainMix.getNumChannels() > 0 ? mainMix.getWritePointer (0) : nullptr;
+                float* dstR = mainMix.getNumChannels() > 1 ? mainMix.getWritePointer (1) : dstL;
+                int p = playPos;
+
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    if (p >= loopLength)
+                        p = 0;
+
+                    if (dstL != nullptr)
+                        dstL[i] += srcL[p] * vol;
+                    if (dstR != nullptr)
+                        dstR[i] += srcR[p] * vol;
+
+                    if (++p >= loopLength)
+                        p = 0;
+                }
+
+                playPos = p;
+                publishedPlayPos.store (playPos, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    // ---- message-thread status / analysis ----------------------------------
+    int getRequestedState() const noexcept
+    {
+        return requestedState.load (std::memory_order_acquire);
+    }
+
+    int getState() const noexcept
+    {
+        return publishedState.load (std::memory_order_acquire);
+    }
+
+    int getLoopLengthSamples() const noexcept
+    {
+        return publishedLoopLength.load (std::memory_order_acquire);
+    }
+
+    int getRecordedSamples() const noexcept
+    {
+        return publishedWritePos.load (std::memory_order_relaxed);
+    }
+
+    int getPlayheadSamples() const noexcept
+    {
+        return publishedPlayPos.load (std::memory_order_relaxed);
+    }
+
+    int getTakeRevision() const noexcept
+    {
+        return publishedTakeRevision.load (std::memory_order_acquire);
+    }
+
+    double getSampleRate() const noexcept
+    {
+        return sampleRate;
+    }
+
+    bool isPrepared() const noexcept
+    {
+        return loopBuffer.getNumSamples() > 0;
+    }
+
+    // Copy the finished loop to a mono vector for tempo analysis.  Must only be
+    // called on the message thread when not recording (audio thread is only
+    // reading the loop for playback at this point).
+    void copyLoopMono (std::vector<float>& out) const
+    {
+        const int len = juce::jmin (getLoopLengthSamples(), loopBuffer.getNumSamples());
+        if (len <= 0 || loopBuffer.getNumChannels() <= 0)
+        {
+            out.clear();
+            return;
+        }
+
+        out.resize ((size_t) len);
+        const float* l = loopBuffer.getReadPointer (0);
+        const float* r = loopBuffer.getNumChannels() > 1
+                           ? loopBuffer.getReadPointer (1) : l;
+
+        for (int i = 0; i < len; ++i)
+            out[(size_t) i] = 0.5f * (l[i] + r[i]);
+    }
+
+    // Copy the finished loop as stereo for WAV saving / snapshots.  Message
+    // thread only, while recording is stopped.
+    void copyLoopStereo (juce::AudioBuffer<float>& out) const
+    {
+        const int len = juce::jmin (getLoopLengthSamples(), loopBuffer.getNumSamples());
+        out.setSize (2, juce::jmax (0, len), false, false, false);
+        if (len <= 0 || loopBuffer.getNumChannels() <= 0)
+            return;
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float* src = loopBuffer.getReadPointer (
+                juce::jmin (ch, loopBuffer.getNumChannels() - 1));
+            std::memcpy (out.getWritePointer (ch), src,
+                         sizeof (float) * (size_t) len);
+        }
+    }
+
+    // Load an existing loop into the buffer parked (stopped) so Play can start
+    // it.  Call ONLY on the message thread when the engine is Idle and the audio
+    // thread is not touching the loop buffer.
+    void loadLoop (const juce::AudioBuffer<float>& data)
+    {
+        state = Idle;
+        requestedState.store ((int) Idle, std::memory_order_release);
+        clearRequested.store (false, std::memory_order_relaxed);
+        playPos = 0;
+
+        const int cap = loopBuffer.getNumSamples();
+        const int len = juce::jlimit (0, cap, data.getNumSamples());
+        const int srcCh = data.getNumChannels();
+
+        if (len > 0 && srcCh > 0 && loopBuffer.getNumChannels() > 0 && cap > 0)
+        {
+            const float* srcL = data.getReadPointer (0);
+            const float* srcR = srcCh > 1 ? data.getReadPointer (1) : srcL;
+            float* dstL = loopBuffer.getWritePointer (0);
+            float* dstR = loopBuffer.getNumChannels() > 1
+                            ? loopBuffer.getWritePointer (1) : dstL;
+            std::memcpy (dstL, srcL, sizeof (float) * (size_t) len);
+            std::memcpy (dstR, srcR, sizeof (float) * (size_t) len);
+        }
+
+        loopLength = len;
+        writePos   = len;
+        publishedLoopLength.store (len, std::memory_order_release);
+        publishedWritePos.store (len, std::memory_order_relaxed);
+        publishedPlayPos.store (0, std::memory_order_relaxed);
+        publishedState.store ((int) Idle, std::memory_order_release);
+    }
+
+    // Unload the live loop (leave the buffer allocated, parked empty).
+    // Same threading requirement as loadLoop().
+    void unloadLoop()
+    {
+        state = Idle;
+        requestedState.store ((int) Idle, std::memory_order_release);
+        clearRequested.store (false, std::memory_order_relaxed);
+        loopLength = 0;
+        writePos   = 0;
+        playPos    = 0;
+        publishedLoopLength.store (0, std::memory_order_release);
+        publishedWritePos.store (0, std::memory_order_relaxed);
+        publishedPlayPos.store (0, std::memory_order_relaxed);
+        publishedState.store ((int) Idle, std::memory_order_release);
+    }
+
+private:
+    void finishRecording() noexcept
+    {
+        const int len = juce::jlimit (0, loopBuffer.getNumSamples(), writePos);
+        loopLength = len;
+        playPos = 0;
+        publishedLoopLength.store (len, std::memory_order_release);
+        publishedWritePos.store (len, std::memory_order_relaxed);
+        publishedPlayPos.store (0, std::memory_order_relaxed);
+
+        if (len > 0)
+        {
+            state = Playing;
+            publishedState.store ((int) Playing, std::memory_order_release);
+            publishedTakeRevision.fetch_add (1, std::memory_order_release);
+        }
+        else
+        {
+            state = Idle;
+            publishedState.store ((int) Idle, std::memory_order_release);
+        }
+    }
+
+    juce::AudioBuffer<float> loopBuffer;
+    double sampleRate = 48000.0;
+    int    maxSamples = 0;
+
+    // Audio-thread-only state (published for UI reading).
+    State state = Idle;
+    int   writePos = 0;
+    int   playPos = 0;
+    int   loopLength = 0;
+
+    std::atomic<int>    requestedState { Idle };
+    std::atomic<bool>   clearRequested { false };
+
+    std::atomic<int>    publishedState { Idle };
+    std::atomic<int>    publishedLoopLength { 0 };
+    std::atomic<int>    publishedWritePos { 0 };
+    std::atomic<int>    publishedPlayPos { 0 };
+    std::atomic<int>    publishedTakeRevision { 0 };
+    std::atomic<float>  volume { 1.0f };
+};

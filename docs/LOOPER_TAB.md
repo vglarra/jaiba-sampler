@@ -1,0 +1,166 @@
+# Looper tab (single stereo loop track)
+
+Requirement: a Roland RC-505-inspired looper that captures real audio phrases
+while the sampler pads are being performed, loops the take automatically, and
+calculates the phrase tempo.
+
+## Scope (v1)
+
+- **Single stereo loop track** (one loop; not 5 tracks).
+- **Free-form Start/Stop recording**: press **Loop Rec**, perform, press
+  **Stop**. The recorded take immediately becomes a loop and auto-plays.
+- **Tempo detection** from the recorded loop audio; the detected BPM is shown in
+  the Loop tab and updates the active kit / session tempo.
+- **Selectable source**:
+  - `Rec input` — selected mic/RCA source (post input Gain), same as the Rec tab
+  - `Sampler mix` — the sampler's pads + sequencer main mix (post master volume)
+  - `Input + Sampler` — both summed (default)
+  - Sampler mix is captured after pads/sequencer but **before** the metronome
+    click, test tone, loop playback and input monitor, so none of those leak
+    into a loop and a loop never records itself.
+  - Monitor routing/volume in the Rec tab is unchanged and applies to the live
+    input while it is enabled.
+- **Per-bank workspace + named library**:
+  - Each bank keeps one **working/temp loop** (auto-saved on Stop to a 24-bit
+    stereo WAV in `loops/` next to the bank kit file). It survives restarts /
+    power cycles and is restored **parked** (loaded, not auto-playing) on launch.
+  - **Store...** explicitly saves the current temp loop into a bank's named loop
+    list with a user-entered name. The Store dialog defaults to the bank where
+    Loop Rec started and lets you pick any of the 16 banks.
+  - Named loops are listed per bank in the Loop tab and persist with the bank's
+    `.jai` kit (`<Looper>` metadata + WAV path); save the session/bank kit to
+    keep references to every bank's kit file.
+  - **Cross-bank playback**: a playing/recording loop keeps playing while you
+    switch banks. Bank switching only swaps pads/loop lists; the target bank's
+    active loop is loaded (parked) only after the current loop is stopped, or
+    immediately if the Looper was already stopped.
+  - The active loop for a bank is its temp loop if `activeKind=1`, otherwise its
+    selected named loop if `activeKind=2`. Loading a loop while stopped recalls
+    its stored BPM; a loop playing across banks does not change tempo mid-play.
+
+## UI
+
+The **Loop** tab sits next to **Seq** in the SampleCard tab bar. The waveform
+view is hidden while the Loop tab is active so the panel gets the full tab area.
+
+Controls:
+
+- **Loop Rec** — toggle. First press starts a new recording (replaces any
+  existing loop); second press stops the take and immediately starts auto-loop
+  playback. While playing, pressing Loop Rec starts a new take.
+- **Stop** / **Stop Rec** — while recording: finalise the take and start looping
+  immediately (same as pressing Loop Rec again). While playing: stop playback
+  (loop stays in memory).
+- **Play** — start the existing loop from the beginning.
+- **Clear** — unload the live loop; if it is an unsaved temp loop, discard its
+  metadata/file too (named loops are only removed with Delete). Also cancels
+  recording.
+- **Store...** — save the current unsaved temp loop into a named bank loop.
+  Opens a dialog for the name and destination bank (defaults to the recording
+  bank).
+- **Bank loops list** — shows the active bank's unsaved working loop (if any)
+  plus all named loops with duration/BPM; the active loop is marked `>`. Select
+  a row to make it the bank's active loop (loads it parked when stopped, or
+  after the current loop stops when playing).
+- **Delete** — remove the selected named loop from the active bank (with
+  confirmation) and delete its WAV file.
+- **Loop Vol** — loop playback level (0–100%); does not affect the recorded
+  signal, pads, or input Gain.
+- **Progress bar** — record progress while capturing, loop position while
+  playing.
+- **BPM** — `--`, `analyzing...`, or the detected tempo.
+- **Source** — `Rec input`, `Sampler mix`, or `Input + Sampler`; persisted as
+  `looperSourceMode` (default `Input + Sampler`).
+- **Capture** — what the next take will record (rec source name, sampler mix,
+  or both).
+
+## Audio engine (`src/LooperEngine.h`)
+
+- The audio callback calls `process(mainMix, postGainL, postGainR, n)` once per
+  block.
+- State machine runs on the audio thread:
+  - message thread requests `Recording`, `Playing`, or `Idle` through an atomic;
+  - the audio thread owns `writePos`, `playPos`, and `loopLength`;
+  - recorded samples are written to a pre-allocated stereo buffer (max 120 s at
+    the device sample rate);
+  - on Stop the audio thread sets `loopLength = writePos`, resets `playPos`, and
+    switches straight to `Playing` on the next block (no gap beyond one buffer);
+  - loop playback is added to the main 1-2 pad/sequencer bus, with the Loop Vol
+    gain applied.
+- When the 120 s buffer fills, recording auto-finalises and begins looping.
+- UI reads only atomically published state/lengths; the loop buffer is only
+  copied for tempo analysis after recording stops.
+- Recording input is selected by `looperSourceMode`:
+  - `Rec input` uses the same post-gain selected source/scratch as the Rec tab;
+  - `Sampler mix` uses a pre-loop copy of pads + sequencer;
+  - `Input + Sampler` sums both before writing.
+- Loop **Vol** is persisted as `looperVolume`.
+
+## Persistence notes
+
+- Metadata lives in the bank kit `.jai` under `<Looper activeKind="..."
+  selectedLoop="...">`:
+  - `<Temp ...>` — unsaved working loop
+  - `<Loop ...>` entries — named loops
+  - each entry stores name, absolute WAV path, samples, sample rate, BPM and
+    source mode.
+- Audio files: 24-bit stereo WAVs under `loops/` next to the bank kit file.
+- Syncing:
+  - Stop → temp WAV + metadata written immediately (survives a power cycle).
+  - Store → new named WAV + metadata written immediately; temp is removed from
+    the source bank.
+  - Delete → WAV removed, metadata updated immediately.
+  - Bank switch while stopped → target bank's active loop loaded from disk
+    parked.
+  - Bank switch while playing/recording → loop keeps running; Stop later loads
+    the target bank's active loop.
+- A bank with no kit path gets an auto-named `kit-NNN.jai` when a loop is first
+  saved.
+
+## Tempo estimation (`src/LoopTempoEstimator.h`)
+
+Runs on a background job after Stop using a mono snapshot of the finished loop:
+
+1. Build a 5 ms-hop (200 Hz) frame RMS envelope.
+2. Reject silence/very quiet loops, very steady tones/pads, and material with
+   no onset content.
+3. Build a log-energy onset strength signal (positive frame-to-frame changes).
+4. Autocorrelate onset strength over lags for 40–240 BPM, preferring the
+   musical 70–180 BPM range and a distinct faster peak when its confidence is
+   within 92% of the strongest peak (avoids reporting 60 instead of 180 BPM).
+5. Parabolically refine the winning lag.
+
+The estimator returns 0 when confidence is too low; the Loop tab then shows
+`BPM: --` and leaves the sampler tempo unchanged.
+
+When a BPM is detected, `MainComponent::applyLooperTempo()`:
+
+- sets the active pattern/clock tempo (`seqPattern.bpm`, `recBpmAtomic`),
+- updates the active bank's named session tempo source if it uses one,
+- republishes the sequencer pattern and refreshes the Seq/Rec tempo displays.
+
+## Files
+
+- `src/LooperEngine.h` — audio-thread loop capture/playback state machine and
+  max-120s stereo loop buffer.
+- `src/LoopTempoEstimator.h` — BPM estimator.
+- `src/LooperControlPanel.h` — Loop-tab controls, status, progress bar, loop
+  library list/Store/Delete.
+- `src/LooperLibrary.h` — per-bank temp/named loop metadata + XML.
+- `src/LooperStorage.h` — 24-bit stereo WAV read/write helpers.
+- `src/SampleCard.h` — Loop tab integration and status forwarding.
+- `src/GjmManager.h` — bank kit `<Looper>` persistence (parse/save).
+- `src/MainComponent.cpp/.h` — Looper timer, transport callbacks, input/pad-bus
+  integration, background tempo analysis, active-tempo update, temp/named loop
+  storage, cross-bank load rules.
+- root `CMakeLists.txt` — new headers added to the target sources.
+
+## Follow-ups (not implemented)
+
+- Multiple loop tracks / overdub / undo
+- Fixed-bar/tempo-synced loop length alongside free-form
+- Renaming / reordering named loops
+- Loop waveform view (progress bar only in v1)
+- S/PDIF input as a loop source
+- Relocating loop WAVs when a bank kit is moved/copied between folders or
+  machines (paths are currently absolute, like pad sample paths)
