@@ -1770,6 +1770,10 @@ juce::TextButton::ConnectedOnRight);
         {
             listeners.call([](Listener& l) { l.looperOverdubRequested(); });
         };
+        looperContent->onUndoRequested = [this]
+        {
+            listeners.call([](Listener& l) { l.looperUndoRequested(); });
+        };
         looperContent->onSourceChanged = [this] (int mode)
         {
             listeners.call([mode](Listener& l) { l.looperSourceChanged(mode); });
@@ -1789,6 +1793,31 @@ juce::TextButton::ConnectedOnRight);
         looperContent->onDeleteRequested = [this] (int kind, int index)
         {
             listeners.call([kind, index](Listener& l) { l.looperDeleteRequested(kind, index); });
+        };
+        // Metronome controls on the Loop tab drive the same global metronome
+        // as the Rec and Seq tabs.
+        looperContent->onMetronomeToggled = [this] (bool on)
+        {
+            const double bpm = getMetronomeBpm ? getMetronomeBpm() : 120.0;
+            listeners.call([on, bpm](Listener& l) { l.metronomeStandaloneChanged(on, bpm); });
+        };
+        looperContent->onMetronomeVolumeChanged = [this] (float vol)
+        {
+            listeners.call([vol](Listener& l) { l.metronomeVolumeChanged(vol); });
+        };
+        // Monitor controls on the Loop tab drive the same global monitor state
+        // as the Rec tab.
+        looperContent->onMonitorChanged = [this] (bool on)
+        {
+            listeners.call([on](Listener& l) { l.monitorChanged(on); });
+        };
+        looperContent->onMonitorRouteChanged = [this] (int id)
+        {
+            listeners.call([id](Listener& l) { l.monitorRouteChanged(id); });
+        };
+        looperContent->onMonitorVolumeChanged = [this] (float vol)
+        {
+            listeners.call([vol](Listener& l) { l.monitorVolumeChanged(vol); });
         };
         looperContent->setVisible(false);
         addAndMakeVisible(*looperContent);
@@ -2504,7 +2533,7 @@ juce::TextButton::ConnectedOnRight);
         // Rec tab has four control rows (source/transport, metro/tap, meter/gain,
         // monitor), so it reserves more height than the other tabs.
         const int nonWaveOverhead = ((activeTab == 0 || activeTab == 1) ? 258
-                                      : (activeTab == 3 ? 254 : 206)) + editBannerH;
+                                      : (activeTab == 3 ? 274 : 206)) + editBannerH;
 
         // EQ tab: 50/50 normally, biased towards the graph when expanded.
         const int waveformHeight = (activeTab == 2)
@@ -3639,6 +3668,7 @@ juce::TextButton::ConnectedOnRight);
         virtual void looperPlayRequested() = 0;
         virtual void looperClearRequested() = 0;
         virtual void looperOverdubRequested() = 0;
+        virtual void looperUndoRequested() = 0;
         virtual void looperVolumeChanged(float volume) = 0;
         virtual void looperSourceChanged(int mode) = 0;
         virtual void looperStoreRequested() = 0;
@@ -6336,11 +6366,13 @@ void adjustPitchUp()
         void resized() override
         {
             constexpr int kRowH = 20;
-            constexpr int kGap  = 4;
-            auto area = getLocalBounds().reduced(2, 2);
+            constexpr int kGap  = 3;
+            constexpr int kTransportH = 44; // matches the finger-sized Controls tab buttons
+            auto area = getLocalBounds().reduced(2, 1);
 
             // ---- Row 1: Source | Target pad | Record/Transfer | Stop | Status ----
-            auto row1 = area.removeFromTop(kRowH);
+            // Record/Stop are full finger-sized buttons like the Controls tab.
+            auto row1 = area.removeFromTop(kTransportH);
             area.removeFromTop(kGap);
 
             sourceLabel        .setBounds(row1.removeFromLeft(40));
@@ -6348,15 +6380,15 @@ void adjustPitchUp()
             sourceCombo        .setBounds(row1.removeFromLeft(170).withSizeKeepingCentre(170, kRowH));
             row1.removeFromLeft(6);
             targetPadLabel      .setBounds(row1.removeFromLeft(72));
-            targetPadMinusButton.setBounds(row1.removeFromLeft(20).withSizeKeepingCentre(18, kRowH));
-            targetPadPlusButton .setBounds(row1.removeFromLeft(20).withSizeKeepingCentre(18, kRowH));
+            targetPadMinusButton.setBounds(row1.removeFromLeft(24).withSizeKeepingCentre(22, kRowH));
+            targetPadPlusButton .setBounds(row1.removeFromLeft(24).withSizeKeepingCentre(22, kRowH));
             row1.removeFromLeft(6);
             // Record and Transfer share the same slot — only one is visible at a time.
-            recordButton       .setBounds(row1.removeFromLeft(52).withSizeKeepingCentre(50, kRowH));
+            recordButton       .setBounds(row1.removeFromLeft(120).withSizeKeepingCentre(116, kTransportH));
             transferButton     .setBounds(recordButton.getBounds());
-            row1.removeFromLeft(3);
-            stopButton         .setBounds(row1.removeFromLeft(42).withSizeKeepingCentre(40, kRowH));
             row1.removeFromLeft(4);
+            stopButton         .setBounds(row1.removeFromLeft(110).withSizeKeepingCentre(106, kTransportH));
+            row1.removeFromLeft(6);
             statusLabel        .setBounds(row1);
 
             // ---- Row 2: Metronome | Volume | Tap | BPM | Clr | Lock | Drop Pad ----
@@ -6940,6 +6972,8 @@ void adjustPitchUp()
     }
 
 public:
+    int getActiveTab() const { return activeTab; }
+
     // Quiet restore from session — no listener fired.
     void setActiveTabQuiet(int tab)
     {
@@ -7018,6 +7052,12 @@ public:
             looperContent->setInputMeterSources (l, r);
     }
 
+    void setLooperUndoAvailable (bool available)
+    {
+        if (looperContent != nullptr)
+            looperContent->setUndoAvailable (available);
+    }
+
     void setLooperLibrary (const juce::String& bankLabel,
                            const std::vector<LooperListItem>& items,
                            int activeRow, bool storeEnabled)
@@ -7053,16 +7093,22 @@ public:
     {
         if (recContent != nullptr)
             recContent->setMonitorOn(on);
+        if (looperContent != nullptr)
+            looperContent->setMonitorOn(on);
     }
     void setRecMonitorRoute(int routeId)
     {
         if (recContent != nullptr)
             recContent->setMonitorRoute(routeId);
+        if (looperContent != nullptr)
+            looperContent->setMonitorRoute(routeId);
     }
     void setRecMonitorVolume(float volume)
     {
         if (recContent != nullptr)
             recContent->setMonitorVolume(volume);
+        if (looperContent != nullptr)
+            looperContent->setMonitorVolume(volume);
     }
 
     // Wire the live post-gain input peak atomics into the Rec-tab dB meter.
@@ -7082,6 +7128,7 @@ public:
     {
         if (recContent != nullptr) recContent->setMetronomeVolume(v);
         if (seqContent != nullptr) seqContent->setMetronomeVolume(v);
+        if (looperContent != nullptr) looperContent->setMetronomeVolume(v);
     }
 
     // Push the global metronome state into BOTH tabs (Rec and Seq) so the two
@@ -7095,6 +7142,8 @@ public:
         }
         if (seqContent != nullptr)
             seqContent->setMetronomeState (on, vol);
+        if (looperContent != nullptr)
+            looperContent->setMetronomeState (on, vol);
     }
 
     // Supplied by MainComponent: the tempo to use when the Metro button is

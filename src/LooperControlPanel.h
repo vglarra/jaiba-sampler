@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "InputMeter.h"
 #include "InputRecorder.h"
+#include "MonitorRouting.h"
 
 // One row in the Loop tab's per-bank loop library.
 struct LooperListItem
@@ -109,6 +110,12 @@ public:
         clearButton.onClick = [this] { if (onClear) onClear(); };
         addAndMakeVisible (clearButton);
 
+        styleButton (undoButton, juce::Colour (0xFF6B4A1A));
+        undoButton.setButtonText ("Undo");
+        undoButton.setTooltip ("Remove the last overdubbed phrase");
+        undoButton.onClick = [this] { if (onUndoRequested) onUndoRequested(); };
+        addAndMakeVisible (undoButton);
+
         auto styleLabel = [this] (juce::Label& l, float size = 12.0f)
         {
             l.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
@@ -160,6 +167,105 @@ public:
 
         styleLabel (volumeLabel);
         volumeLabel.setText ("Loop Vol", juce::dontSendNotification);
+
+        // Shared metronome controls (same state as the Rec and Seq tabs).
+        metronomeButton.setButtonText ("Metro");
+        metronomeButton.setClickingTogglesState (true);
+        metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
+        metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00CF7F));
+        metronomeButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
+        metronomeButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+        metronomeButton.setTooltip ("Standalone metronome (same control as the Rec tab)");
+        metronomeButton.onClick = [this]
+        {
+            if (onMetronomeToggled)
+                onMetronomeToggled (metronomeButton.getToggleState());
+        };
+        addAndMakeVisible (metronomeButton);
+
+        metronomeVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        metronomeVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        metronomeVolumeSlider.setRange (0.0, 1.0, 0.01);
+        metronomeVolumeSlider.setValue (0.5, juce::dontSendNotification);
+        metronomeVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
+        metronomeVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
+        metronomeVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+        metronomeVolumeSlider.setTooltip ("Metronome volume");
+        metronomeVolumeSlider.onValueChange = [this]
+        {
+            updateMetronomeValueLabel();
+            if (onMetronomeVolumeChanged)
+                onMetronomeVolumeChanged ((float) metronomeVolumeSlider.getValue());
+        };
+        addAndMakeVisible (metronomeVolumeSlider);
+
+        metronomeVolumeValue.setText ("50%", juce::dontSendNotification);
+        metronomeVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        metronomeVolumeValue.setFont (juce::Font (11.0f, juce::Font::bold));
+        metronomeVolumeValue.setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (metronomeVolumeValue);
+
+        // Shared input monitoring controls (same state as the Rec tab).
+        monitorButton.setButtonText ("Monitor");
+        monitorButton.setClickingTogglesState (true);
+        monitorButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
+        monitorButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00CF7F));
+        monitorButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
+        monitorButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+        monitorButton.setTooltip ("Monitor the selected Loop input on the chosen output. "
+                                  "OFF by default to prevent feedback.");
+        monitorButton.onClick = [this]
+        {
+            if (onMonitorChanged)
+                onMonitorChanged (monitorButton.getToggleState());
+        };
+        addAndMakeVisible (monitorButton);
+
+        for (int i = 0; i < JaibaMonitor::kNumRoutes; ++i)
+            monitorOutCombo.addItem (JaibaMonitor::kRoutes[i].label,
+                                     JaibaMonitor::kRoutes[i].id + 1);
+        monitorOutCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
+        monitorOutCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
+        monitorOutCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF4A4A4A));
+        monitorOutCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFFCECECE));
+        monitorOutCombo.setSelectedId (JaibaMonitor::kDefaultRouteId + 1,
+                                       juce::dontSendNotification);
+        monitorOutCombo.setTooltip ("Monitor output destination. Out 1-2 (main) adds "
+                                    "to the pad mix; other outputs leave pads on 1-2.");
+        monitorOutCombo.onChange = [this]
+        {
+            if (onMonitorRouteChanged)
+                onMonitorRouteChanged (getMonitorRoute());
+        };
+        addAndMakeVisible (monitorOutCombo);
+
+        monitorVolumeLabel.setText ("Vol", juce::dontSendNotification);
+        monitorVolumeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        monitorVolumeLabel.setFont (juce::Font (11.0f));
+        monitorVolumeLabel.setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (monitorVolumeLabel);
+
+        monitorVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        monitorVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        monitorVolumeSlider.setRange (0.0, 1.0, 0.01);
+        monitorVolumeSlider.setValue (1.0, juce::dontSendNotification);
+        monitorVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
+        monitorVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
+        monitorVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+        monitorVolumeSlider.setTooltip ("Monitor output volume (does not affect recording or pads)");
+        monitorVolumeSlider.onValueChange = [this]
+        {
+            updateMonitorVolumeLabel();
+            if (onMonitorVolumeChanged)
+                onMonitorVolumeChanged ((float) monitorVolumeSlider.getValue());
+        };
+        addAndMakeVisible (monitorVolumeSlider);
+
+        monitorVolumeValue.setText ("100%", juce::dontSendNotification);
+        monitorVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        monitorVolumeValue.setFont (juce::Font (11.0f, juce::Font::bold));
+        monitorVolumeValue.setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (monitorVolumeValue);
 
         hintLabel.setText ("Loop Rec -> perform -> Loop Rec again: the take loops automatically.",
                            juce::dontSendNotification);
@@ -243,6 +349,18 @@ public:
         loopList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xFF141414));
         loopList.setColour (juce::ListBox::outlineColourId,    juce::Colour (0xFF333333));
         loopList.setOutlineThickness (1);
+        // Finger-friendly vertical scroller for the stored-loop library.
+        if (auto* vp = loopList.getViewport())
+        {
+            vp->setScrollBarsShown (true, false);
+            vp->setScrollBarThickness (24);
+            vp->setSingleStepSizes (0, 22);
+            vp->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
+            auto& sb = vp->getVerticalScrollBar();
+            sb.setColour (juce::ScrollBar::backgroundColourId, juce::Colour (0xFF141414));
+            sb.setColour (juce::ScrollBar::trackColourId,      juce::Colour (0xFF1E1E1E));
+            sb.setColour (juce::ScrollBar::thumbColourId,      juce::Colour (0xFF2F8F5F));
+        }
         addAndMakeVisible (loopList);
 
         setStatus (false, false, false, false, false, 0.0, 0.0, 0.0, 0.0, "--");
@@ -253,6 +371,7 @@ public:
     std::function<void()> onStop;
     std::function<void()> onPlay;
     std::function<void()> onOverdubRequested;
+    std::function<void()> onUndoRequested;
     std::function<void()> onClear;
     std::function<void(float)> onVolumeChanged;
     std::function<void(int)> onSourceChanged;
@@ -260,6 +379,11 @@ public:
     std::function<void(int kind, int index)> onLoadRequested;
     std::function<void(int kind, int index)> onLoopSelected;
     std::function<void(int kind, int index)> onDeleteRequested;
+    std::function<void(bool)> onMetronomeToggled;
+    std::function<void(float)> onMetronomeVolumeChanged;
+    std::function<void(bool)> onMonitorChanged;
+    std::function<void(int)> onMonitorRouteChanged;
+    std::function<void(float)> onMonitorVolumeChanged;
 
     void setLibrary (const juce::String& bankLabel,
                      const std::vector<LooperListItem>& items,
@@ -323,6 +447,49 @@ public:
         updateVolumeLabel();
     }
 
+    void setMetronomeState (bool on, float vol)
+    {
+        metronomeButton.setToggleState (on, juce::dontSendNotification);
+        setMetronomeVolume (vol);
+    }
+
+    void setMetronomeVolume (float vol)
+    {
+        metronomeVolumeSlider.setValue (juce::jlimit (0.0, 1.0, (double) vol),
+                                        juce::dontSendNotification);
+        updateMetronomeValueLabel();
+    }
+
+    void setUndoAvailable (bool available)
+    {
+        undoAvailable = available;
+        updateUndoButton();
+    }
+
+    void setMonitorOn (bool on)
+    {
+        monitorButton.setToggleState (on, juce::dontSendNotification);
+    }
+
+    int getMonitorRoute() const
+    {
+        return JaibaMonitor::clampId (monitorOutCombo.getSelectedId() - 1);
+    }
+
+    void setMonitorRoute (int routeId)
+    {
+        const int id = JaibaMonitor::clampId (routeId);
+        if (monitorOutCombo.getSelectedId() != id + 1)
+            monitorOutCombo.setSelectedId (id + 1, juce::dontSendNotification);
+    }
+
+    void setMonitorVolume (float volume)
+    {
+        monitorVolumeSlider.setValue (juce::jlimit (0.0, 1.0, (double) volume),
+                                      juce::dontSendNotification);
+        updateMonitorVolumeLabel();
+    }
+
     void setStatus (bool recording, bool overdubbing, bool playing, bool hasLoop,
                     bool analyzing, double recSeconds, double loopSeconds, double bpm,
                     double progress, const juce::String& inputName)
@@ -343,6 +510,7 @@ public:
         overdubButton.setToggleState (overdubbing, juce::dontSendNotification);
         overdubButton.setButtonText (overdubbing ? "Stop Ovd" : "Overdub");
         clearButton.setEnabled (hasLoop || recording || overdubbing);
+        updateUndoButton();
         updateLibraryButtons();
 
         statusLabel.setText (recording ? "Recording loop..."
@@ -376,18 +544,20 @@ public:
         if (area.isEmpty())
             return;
 
-        // Row 1: transport + status
+        // Row 1: finger-sized transport + status (Loop Rec is the primary button)
         {
-            auto row = area.removeFromTop (34);
-            loopRecButton.setBounds (row.removeFromLeft (100).reduced (1, 2));
+            auto row = area.removeFromTop (44);
+            loopRecButton.setBounds (row.removeFromLeft (130).reduced (1, 2));
             row.removeFromLeft (6);
-            stopButton.setBounds (row.removeFromLeft (90).reduced (1, 2));
+            stopButton.setBounds (row.removeFromLeft (96).reduced (1, 2));
             row.removeFromLeft (6);
-            playButton.setBounds (row.removeFromLeft (64).reduced (1, 2));
+            playButton.setBounds (row.removeFromLeft (72).reduced (1, 2));
             row.removeFromLeft (6);
-            overdubButton.setBounds (row.removeFromLeft (90).reduced (1, 2));
+            overdubButton.setBounds (row.removeFromLeft (110).reduced (1, 2));
             row.removeFromLeft (6);
-            clearButton.setBounds (row.removeFromLeft (64).reduced (1, 2));
+            clearButton.setBounds (row.removeFromLeft (72).reduced (1, 2));
+            row.removeFromLeft (6);
+            undoButton.setBounds (row.removeFromLeft (84).reduced (1, 2));
             row.removeFromLeft (10);
             statusLabel.setBounds (row);
         }
@@ -410,26 +580,53 @@ public:
 
         area.removeFromTop (6);
 
-        // Row 3: volume + hint
+        // Row 3: loop playback volume
         {
             auto row = area.removeFromTop (24);
             volumeLabel.setBounds (row.removeFromLeft (64));
             row.removeFromLeft (4);
-            volumeSlider.setBounds (row.removeFromLeft (200).withSizeKeepingCentre (200, 22));
+            volumeSlider.setBounds (row.removeFromLeft (260).withSizeKeepingCentre (260, 22));
             row.removeFromLeft (4);
             volumeValue.setBounds (row.removeFromLeft (52));
+        }
+
+        area.removeFromTop (4);
+
+        // Row 4: shared metronome controls + hint
+        {
+            auto row = area.removeFromTop (30);
+            metronomeButton.setBounds (row.removeFromLeft (80).reduced (1, 3));
+            row.removeFromLeft (6);
+            metronomeVolumeSlider.setBounds (row.removeFromLeft (200).withSizeKeepingCentre (200, 22));
+            row.removeFromLeft (6);
+            metronomeVolumeValue.setBounds (row.removeFromLeft (44));
             row.removeFromLeft (12);
             hintLabel.setBounds (row);
         }
 
-        area.removeFromTop (10);
+        area.removeFromTop (4);
 
-        // Row 4: loop position / record progress bar
+        // Row 5: shared input monitoring controls
+        {
+            auto row = area.removeFromTop (30);
+            monitorButton.setBounds (row.removeFromLeft (92).reduced (1, 3));
+            row.removeFromLeft (6);
+            monitorOutCombo.setBounds (row.removeFromLeft (180).withSizeKeepingCentre (180, 22));
+            row.removeFromLeft (6);
+            monitorVolumeLabel.setBounds (row.removeFromLeft (26));
+            monitorVolumeSlider.setBounds (row.removeFromLeft (140).withSizeKeepingCentre (140, 22));
+            row.removeFromLeft (4);
+            monitorVolumeValue.setBounds (row.removeFromLeft (44));
+        }
+
+        area.removeFromTop (8);
+
+        // Row 6: loop position / record progress bar
         progressBar.setBounds (area.removeFromTop (16));
 
         area.removeFromTop (8);
 
-        // Row 5: per-bank loop library header + Load/Store/Delete
+        // Row 7: per-bank loop library header + Load/Store/Delete
         {
             auto row = area.removeFromTop (24);
             deleteButton.setBounds (row.removeFromRight (70).reduced (1, 2));
@@ -499,6 +696,11 @@ private:
         }
     }
 
+    void updateUndoButton()
+    {
+        undoButton.setEnabled (undoAvailable && ! isRecordingNow && ! isOverdubbingNow);
+    }
+
     void updateLibraryButtons()
     {
         const int row = loopList.getSelectedRow();
@@ -516,11 +718,34 @@ private:
                              juce::dontSendNotification);
     }
 
+    void updateMetronomeValueLabel()
+    {
+        metronomeVolumeValue.setText (
+            juce::String (juce::roundToInt (metronomeVolumeSlider.getValue() * 100.0)) + "%",
+            juce::dontSendNotification);
+    }
+
+    void updateMonitorVolumeLabel()
+    {
+        monitorVolumeValue.setText (
+            juce::String (juce::roundToInt (monitorVolumeSlider.getValue() * 100.0)) + "%",
+            juce::dontSendNotification);
+    }
+
     juce::TextButton loopRecButton { "Loop Rec" };
     juce::TextButton stopButton    { "Stop" };
     juce::TextButton playButton    { "Play" };
     juce::TextButton overdubButton { "Overdub" };
     juce::TextButton clearButton   { "Clear" };
+    juce::TextButton undoButton    { "Undo" };
+    juce::TextButton metronomeButton { "Metro" };
+    juce::Slider     metronomeVolumeSlider;
+    juce::Label      metronomeVolumeValue;
+    juce::TextButton monitorButton { "Monitor" };
+    juce::ComboBox   monitorOutCombo;
+    juce::Label      monitorVolumeLabel;
+    juce::Slider     monitorVolumeSlider;
+    juce::Label      monitorVolumeValue;
     juce::Label      statusLabel;
     juce::Label      sourceLabel;
     juce::ComboBox   sourceCombo;
@@ -543,6 +768,7 @@ private:
     bool             isRecordingNow = false;
     bool             isOverdubbingNow = false;
     bool             storeAvailable = false;
+    bool             undoAvailable = false;
     juce::Slider     volumeSlider;
     double           progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };

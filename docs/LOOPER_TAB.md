@@ -35,6 +35,13 @@ calculates the phrase tempo.
     / `Input + Sampler` if you want the mix with the sampler).
   - A live stereo input dBFS meter in the Loop tab shows the selected Looper
     input source (post input Gain), matching the Rec-tab meter.
+  - **Input monitoring**: the Loop tab has the same shared **Monitor** toggle,
+    output-route selector and monitor volume as the Rec tab (state synced
+    across both tabs, OFF at launch). When the Loop tab is active, monitoring
+    routes the **Looper-selected input source** (direct Mic/RCA or the Rec-tab
+    selected input when source is Rec input / Input + Sampler; Sampler mix
+    falls back to the Rec-tab input) so you hear what the Loop Rec/Overdub is
+    capturing. Monitoring never records into the loop.
   - Sampler mix is captured after pads/sequencer but **before** the metronome
     click, test tone, loop playback and input monitor, so none of those leak
     into a loop and a loop never records itself.
@@ -76,6 +83,15 @@ Controls:
   it plays. Enabled only when a loop is loaded and not recording. While
   overdubbing, Load/Store/Delete and new Loop Rec are disabled; press `Stop Ovd`
   to finish and keep looping, or **Stop** to finish and stop playback.
+- **Undo** — removes the last recorded overdub phrase by restoring the loop
+  snapshot taken before that overdub. Works while the loop is stopped or
+  playing (replacement is applied seamlessly at the next audio block, keeping
+  the playhead). Each completed overdub adds one Undo step (bounded to 16
+  phrases / ~128 MB); Undo is disabled during recording/overdub and when no
+  overdub history exists. Undo updates the owner bank's working temp WAV and
+  leaves any stored named loop untouched. History is in-memory only: starting a
+  new Loop Rec, loading another loop/bank, Clear or Delete clears it. There is
+  no Redo.
 - **Clear** — unload the live loop; if it is an unsaved temp loop, discard its
   metadata/file too (named loops are only removed with Delete). Also cancels
   recording/overdub without saving.
@@ -85,11 +101,24 @@ Controls:
 - **Bank loops list** — shows the active bank's unsaved working loop (if any)
   plus all named loops with duration/BPM; the active loop is marked `>`. Select
   a row to make it the bank's active loop (loads it parked when stopped, or
-  after the current loop stops when playing).
+  after the current loop stops when playing). The list scrolls with a
+  finger-friendly 24 px vertical scrollbar when the stored loops exceed the
+  visible area; mouse-wheel and drag-to-scroll are enabled.
 - **Delete** — remove the selected named loop from the active bank (with
   confirmation) and delete its WAV file.
 - **Loop Vol** — loop playback level (0–100%); does not affect the recorded
   signal, pads, or input Gain.
+- **Monitor / output / Vol** — shared input-monitor controls matching the Rec
+  tab. Route to Out 1-2 (main) or another hardware output; volume is independent
+  of the captured signal. OFF at launch to prevent feedback.
+- **Metro / metronome volume** — the same shared standalone metronome controls
+  as the Rec and Seq tabs (toggle, volume 0–100%, synced across all three tabs;
+  the metronome is never captured into a loop). While a loop is playing, the
+  click phase is locked to the loop playhead and its tempo follows the loop BPM
+  (when known), whether the metronome was already on before Play or switched on
+  mid-loop. Starting the loop while the click is off, then enabling the click,
+  joins on the next loop beat (or immediately if already on a beat). The loop
+  downbeat is clicked again on each loop wrap.
 - **Progress bar** — record progress while capturing, loop position while
   playing.
 - **BPM** — `--`, `analyzing...`, or the detected tempo.
@@ -144,6 +173,7 @@ Controls:
   - Stop → temp WAV + metadata written immediately (survives a power cycle).
   - Overdub → when layering stops, the updated loop is written over the owner
     bank's temp WAV + metadata; any stored named source loop is left as-is.
+    The pre-overdub snapshot is kept in the in-memory Undo stack (not persisted).
   - Store → new named WAV + metadata written immediately; temp is removed from
     the source bank.
   - Delete → WAV removed, metadata updated immediately.
@@ -170,6 +200,15 @@ Runs on a background job after Stop using a mono snapshot of the finished loop:
 The estimator returns 0 when confidence is too low; the Loop tab then shows
 `BPM: --` and leaves the sampler tempo unchanged.
 
+After estimation, `LoopTempo::snapBpmToLoopLength()` snaps the BPM to the
+nearest whole number of beats over the actual loop duration (when the
+correction is ≤ 10%). Free-form loop lengths are often not an exact whole-beat
+multiple of the raw autocorrelation result; without snapping the click grid
+drifts against the audio and the final beat flams into the loop-wrap downbeat.
+Example: a 3.682 s loop estimated at 132.06 BPM is 8.10 beats; it snaps to
+8 beats = 130.36 BPM, so the grid fits the loop exactly. The snapped value is
+stored with the loop and re-applied/corrected when a stored loop is loaded.
+
 When a BPM is detected, `MainComponent::applyLooperTempo()`:
 
 - sets the active pattern/clock tempo (`seqPattern.bpm`, `recBpmAtomic`),
@@ -194,7 +233,9 @@ When a BPM is detected, `MainComponent::applyLooperTempo()`:
 
 ## Follow-ups (not implemented)
 
-- Multiple loop tracks / undo
+- Multiple loop tracks
+- Redo (Undo history is deliberately undo-only; undone phrases are discarded)
+- Persisting Undo history across restarts/bank switches
 - Fixed-bar/tempo-synced loop length alongside free-form
 - Renaming / reordering named loops
 - Loop waveform view (progress bar only in v1)

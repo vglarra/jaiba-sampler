@@ -8,6 +8,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <memory>
+#include <vector>
 
 #include "UIComponents.h"
 #include "SampleCard.h"
@@ -460,6 +461,7 @@ private:
     void looperStopRequested() override;
     void looperPlayRequested() override;
     void looperOverdubRequested() override;
+    void looperUndoRequested() override;
     void looperClearRequested() override;
     void looperVolumeChanged(float volume) override;
     void looperSourceChanged(int mode) override;
@@ -484,6 +486,18 @@ private:
     void storeCurrentLoop(const juce::String& name, int targetBank);
     void promptDeleteLoop(int kind, int index);
     void deleteNamedLoop(int bankIdx, int index);
+    void pushLooperUndoBaseline();
+    void clearLooperUndoHistory();
+
+    struct LooperHistoryEntry
+    {
+        juce::AudioBuffer<float> audio;
+        double bpm = 0.0;
+    };
+    std::vector<LooperHistoryEntry> looperUndoStack;
+    juce::AudioBuffer<float> looperOverdubBaseline;
+    double looperOverdubBaselineBpm = 0.0;
+    bool   looperOverdubBaselineValid = false;
 
     //==============================================================================
     // MIDI Learn handling
@@ -1016,6 +1030,9 @@ private:
     std::atomic<bool>  monitorActive { false };
     std::atomic<int>   monitorRouteId { JaibaMonitor::kDefaultRouteId };
     std::atomic<float> monitorVolume { 1.0f };
+    // When the Loop tab is visible, the shared Monitor controls audibly monitor
+    // the Looper's selected input source instead of the Rec-tab source.
+    std::atomic<bool>  monitorUseLooperInput { false };
     int   recMonitorRoute = JaibaMonitor::kDefaultRouteId;
     float recMonitorVolume = 1.0f;
     int   activeOutputCount = 2;
@@ -1070,6 +1087,7 @@ private:
 
     // Audio-thread-only metronome state (no sync needed)
     int    recLastBeat       = -1;
+    bool   looperBeatWasPlaying = false; // audio-thread: metronome phase locked to loop
     int    recMetroBeepLeft  = 0;
     double recMetroBeepPhase = 0.0;
     double recMetroBeepFreq  = 1000.0;   // accented (higher) on the bar's first beat

@@ -47,7 +47,10 @@ public:
         sampleRate = newSampleRate;
         maxSamples = juce::jmax (1, (int) std::ceil (kMaxLoopSeconds * sampleRate));
         loopBuffer.setSize (2, maxSamples, false, false, false);
+        replacementBuffer.setSize (2, maxSamples, false, false, false);
 
+        replacementRequested.store (false, std::memory_order_relaxed);
+        replacementLength.store (0, std::memory_order_relaxed);
         state = Idle;
         writePos = 0;
         playPos = 0;
@@ -119,6 +122,45 @@ public:
         requestedState.store ((int) Idle, std::memory_order_release);
     }
 
+    // Replace the live loop samples without changing the loop length/playback
+    // position or take revision (used for Undo of an overdub phrase).  Safe
+    // while Playing: the audio thread copies the prepared buffer at the start of
+    // its next block, and this method waits briefly for that acknowledgement.
+    // Message thread only; do not call while recording or overdubbing.
+    bool replaceLoopSamples (const juce::AudioBuffer<float>& data)
+    {
+        if (! isPrepared() || data.getNumSamples() <= 0
+            || data.getNumChannels() <= 0
+            || getState() == Recording
+            || getRequestedState() == Recording
+            || overdubRequested.load (std::memory_order_relaxed))
+            return false;
+
+        const int len = juce::jlimit (0, loopBuffer.getNumSamples(),
+                                      data.getNumSamples());
+        const int srcCh = data.getNumChannels();
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            float* dst = replacementBuffer.getWritePointer (ch);
+            const float* src = data.getReadPointer (juce::jmin (ch, srcCh - 1));
+            std::memcpy (dst, src, sizeof (float) * (size_t) len);
+        }
+
+        replacementLength.store (len, std::memory_order_relaxed);
+        replacementRequested.store (true, std::memory_order_release);
+
+        // Audio callback runs every ~2 ms; wait for it to consume the request.
+        for (int tries = 0; tries < 25; ++tries)
+        {
+            if (! replacementRequested.load (std::memory_order_acquire))
+                return true;
+            juce::Thread::sleep (2);
+        }
+
+        return ! replacementRequested.load (std::memory_order_acquire);
+    }
+
     void setVolume (float v)
     {
         volume.store (juce::jlimit (0.0f, 1.0f, v), std::memory_order_relaxed);
@@ -132,6 +174,30 @@ public:
     {
         if (numSamples <= 0 || loopBuffer.getNumSamples() <= 0)
             return;
+
+        // Undo/overdub-history replacement: swap in the prepared loop slice at
+        // the block boundary, preserving the current playhead.
+        if (replacementRequested.load (std::memory_order_acquire))
+        {
+            const int len = juce::jlimit (0, loopBuffer.getNumSamples(),
+                                          replacementLength.load (std::memory_order_relaxed));
+            const int chans = juce::jmin (2, loopBuffer.getNumChannels());
+
+            for (int ch = 0; ch < chans; ++ch)
+                std::memcpy (loopBuffer.getWritePointer (ch),
+                             replacementBuffer.getReadPointer (ch),
+                             sizeof (float) * (size_t) len);
+
+            loopLength = len;
+            writePos   = len;
+            if (playPos >= loopLength)
+                playPos = 0;
+
+            publishedLoopLength.store (len, std::memory_order_release);
+            publishedWritePos.store (len, std::memory_order_relaxed);
+            publishedPlayPos.store (playPos, std::memory_order_relaxed);
+            replacementRequested.store (false, std::memory_order_release);
+        }
 
         const int req = requestedState.load (std::memory_order_acquire);
         const bool clearNow = clearRequested.load (std::memory_order_relaxed);
@@ -437,6 +503,7 @@ private:
     }
 
     juce::AudioBuffer<float> loopBuffer;
+    juce::AudioBuffer<float> replacementBuffer;
     double sampleRate = 48000.0;
     int    maxSamples = 0;
 
@@ -449,6 +516,8 @@ private:
     std::atomic<int>    requestedState { Idle };
     std::atomic<bool>   clearRequested { false };
     std::atomic<bool>   overdubRequested { false };
+    std::atomic<bool>   replacementRequested { false };
+    std::atomic<int>    replacementLength { 0 };
 
     std::atomic<int>    publishedState { Idle };
     std::atomic<int>    publishedLoopLength { 0 };

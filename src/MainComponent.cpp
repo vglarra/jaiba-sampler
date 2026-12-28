@@ -1422,22 +1422,78 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
             if (clockOn)
             {
-                const double bps   = recBpmAtomic.load (std::memory_order_relaxed) / 60.0;
+                // ── Click sync with the Looper ────────────────────────────────
+                // Whenever a loop is playing (or is about to start in this same
+                // block), derive the beat directly from the loop playhead.  That
+                // locks tempo + downbeat phase no matter whether the metronome was
+                // already running before Play, or is switched on mid-loop.
+                const int loopState = looperEngine.getState();
+                const int loopReq   = looperEngine.getRequestedState();
+                const int loopLen   = looperEngine.getLoopLengthSamples();
+
+                const bool loopWillStart =
+                    loopReq == LooperEngine::Playing
+                    && (loopState == LooperEngine::Idle
+                        || loopState == LooperEngine::Recording)
+                    && (loopState == LooperEngine::Recording || loopLen > 0);
+                const bool loopIsPlaying =
+                    loopReq == LooperEngine::Playing
+                    && loopState == LooperEngine::Playing
+                    && loopLen > 0;
+                const bool loopSyncActive = loopWillStart || loopIsPlaying;
+
+                double clockBpm = recBpmAtomic.load (std::memory_order_relaxed);
+                if (loopSyncActive)
+                {
+                    const double loopBpm = looperDetectedBpm.load (std::memory_order_relaxed);
+                    if (loopBpm > 0.0)
+                        clockBpm = loopBpm;
+                }
+
+                const double bps   = clockBpm / 60.0;
                 const double delta = (double)bufferToFill.numSamples / sr * bps;
                 const double oldBeat = recSongBeatPos.load (std::memory_order_relaxed);
                 double newBeat = oldBeat + delta;
 
-                // ── Click sync: lock the beat to the sequencer's playhead so the
-                //    downbeat lines up with the pattern.
-                if (syncClickToSeq.load (std::memory_order_relaxed)
-                    && seqEngine.isPlaying())
+                if (loopSyncActive)
                 {
-                    const double ppq = (double) juce::jmax (1, seqEngine.patternPpq());
-                    newBeat = seqEngine.playheadTicks() / ppq;
+                    const double loopSeconds = loopWillStart
+                        ? 0.0
+                        : (double) looperEngine.getPlayheadSamples() / sr;
+                    newBeat = loopSeconds * bps;
 
-                    // The pattern wrapped: click the downbeat again.
-                    if (newBeat < oldBeat)
+                    if (! looperBeatWasPlaying)
+                    {
+                        // Loop starting from the top: fire the downbeat now.
+                        // Metronome enabled mid-loop: click immediately if we are
+                        // right on a beat, otherwise wait for the next boundary.
+                        const int beatIndex = (int) std::floor (newBeat);
+                        const double frac   = newBeat - (double) beatIndex;
+                        recLastBeat = (frac < 0.10) ? beatIndex - 1 : beatIndex;
+                    }
+                    else if (newBeat < oldBeat - 1e-9)
+                    {
+                        // Loop wrapped -> click the downbeat again.
                         recLastBeat = -1;
+                    }
+
+                    looperBeatWasPlaying = true;
+                }
+                else
+                {
+                    looperBeatWasPlaying = false;
+
+                    // Fall back to sequencer playhead sync when no loop is playing.
+                    if (syncClickToSeq.load (std::memory_order_relaxed)
+                        && seqEngine.isPlaying())
+                    {
+                        const double ppq = (double) juce::jmax (1, seqEngine.patternPpq());
+                        newBeat = seqEngine.playheadTicks() / ppq;
+
+                        // The pattern wrapped: click the downbeat again.
+                        if (newBeat < oldBeat)
+                            recLastBeat = -1;
+                    }
                 }
 
                 recSongBeatPos.store (newBeat, std::memory_order_relaxed);
@@ -1483,10 +1539,15 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
                 }
             }
 
-            // A start armed while the click was running must not hang if the click
-            // stops before the next beat arrives.
-            if (! clockOn && seqStartPending.exchange (false, std::memory_order_acq_rel))
-                seqEngine.beginPlaybackAt (0.0);
+            if (! clockOn)
+            {
+                looperBeatWasPlaying = false;
+
+                // A start armed while the click was running must not hang if the
+                // click stops before the next beat arrives.
+                if (seqStartPending.exchange (false, std::memory_order_acq_rel))
+                    seqEngine.beginPlaybackAt (0.0);
+            }
         }
     }
 
@@ -1726,20 +1787,35 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     // into the main mix; any other output leaves pads/seq on 1-2 untouched.
     if (monitorActive.load (std::memory_order_relaxed))
     {
+        const bool monitorLoopInput =
+            monitorUseLooperInput.load (std::memory_order_relaxed);
+        const auto& monitorBuffer = monitorLoopInput ? looperInputScratch
+                                                     : inputMonitorScratch;
+
         const auto* route = JaibaMonitor::find (
             monitorRouteId.load (std::memory_order_relaxed));
         const float mv = juce::jlimit (0.0f, 1.0f,
             monitorVolume.load (std::memory_order_relaxed));
         const int monN = juce::jmin (bufferToFill.numSamples,
-                                     inputMonitorScratch.getNumSamples());
+                                     monitorBuffer.getNumSamples());
 
         if (route != nullptr && mv > 0.0f && monN > 0
-            && inputMonitorScratch.getNumChannels() >= 2)
+            && monitorBuffer.getNumChannels() >= 2)
         {
-            const float* inL = inputMonitorScratch.getReadPointer (0);
-            const float* inR = inputMonitorScratch.getReadPointer (1);
-            const bool sourceStereo =
-                inputMonitorChR.load (std::memory_order_relaxed) >= 0;
+            const float* inL = monitorBuffer.getReadPointer (0);
+            const float* inR = monitorBuffer.getReadPointer (1);
+
+            bool sourceStereo = inputMonitorChR.load (std::memory_order_relaxed) >= 0;
+            if (monitorLoopInput)
+            {
+                const int loopMode = looperSourceMode.load (std::memory_order_relaxed);
+                if (LooperSourceMode::isDirectInput (loopMode))
+                {
+                    const auto* src = JaibaInput::find (
+                        LooperSourceMode::directInputId (loopMode));
+                    sourceStereo = src != nullptr && src->isStereo();
+                }
+            }
             const int chA = route->channelA;
             const int chB = route->channelB;
             float* outA = (chA >= 0 && chA < outputBuffer.getNumChannels())
@@ -5835,6 +5911,8 @@ void MainComponent::adsrParamsChanged(bool enabled, float attackMs, float decayM
 
 void MainComponent::activeTabChanged(int tabIndex)
 {
+    monitorUseLooperInput.store (tabIndex == 5, std::memory_order_relaxed);
+
     if (configManager != nullptr)
         configManager->saveActiveTab(tabIndex);
 }
@@ -7194,15 +7272,17 @@ void MainComponent::inputGainChanged (float gainDb)
 
 void MainComponent::monitorChanged (bool on)
 {
-    // Monitor always defaults OFF; this is only changed by the Rec-tab button
-    // (or when entering G-pad transfer mode, which force-disables it).
+    // Monitor always defaults OFF; shared by the Rec and Loop tab buttons (and
+    // force-disabled when entering G-pad transfer mode).
     monitorActive.store (on, std::memory_order_relaxed);
+    sampleCard.setRecMonitorOn (on);
 }
 
 void MainComponent::monitorRouteChanged (int routeId)
 {
     recMonitorRoute = JaibaMonitor::clampId (routeId);
     monitorRouteId.store (recMonitorRoute, std::memory_order_relaxed);
+    sampleCard.setRecMonitorRoute (recMonitorRoute);
 
     if (configManager != nullptr)
         configManager->saveRecMonitorRoute (recMonitorRoute);
@@ -7212,6 +7292,7 @@ void MainComponent::monitorVolumeChanged (float volume)
 {
     recMonitorVolume = juce::jlimit (0.0f, 1.0f, volume);
     monitorVolume.store (recMonitorVolume, std::memory_order_relaxed);
+    sampleCard.setRecMonitorVolume (recMonitorVolume);
 
     if (configManager != nullptr)
         configManager->saveRecMonitorVolume (recMonitorVolume);
@@ -7375,11 +7456,61 @@ void MainComponent::saveLooperTempForTake (const juce::AudioBuffer<float>& snaps
                             looperSourceMode.load (std::memory_order_relaxed), 0.0);
 }
 
+void MainComponent::clearLooperUndoHistory()
+{
+    looperUndoStack.clear();
+    looperOverdubBaseline.setSize (0, 0);
+    looperOverdubBaselineBpm = 0.0;
+    looperOverdubBaselineValid = false;
+}
+
+void MainComponent::pushLooperUndoBaseline()
+{
+    if (! looperOverdubBaselineValid || looperOverdubBaseline.getNumSamples() <= 0)
+    {
+        looperOverdubBaseline.setSize (0, 0);
+        looperOverdubBaselineValid = false;
+        return;
+    }
+
+    LooperHistoryEntry entry;
+    entry.audio = std::move (looperOverdubBaseline);
+    entry.bpm   = looperOverdubBaselineBpm;
+    looperUndoStack.push_back (std::move (entry));
+
+    looperOverdubBaseline.setSize (0, 0);
+    looperOverdubBaselineBpm = 0.0;
+    looperOverdubBaselineValid = false;
+
+    // Bound memory: max 16 phases / ~128 MB of loop snapshots.
+    constexpr int kMaxSteps = 16;
+    constexpr size_t kMaxBytes = 128ull * 1024ull * 1024ull;
+    auto bytesOf = [] (const LooperHistoryEntry& e)
+    {
+        return (size_t) e.audio.getNumSamples()
+               * (size_t) juce::jmax (1, e.audio.getNumChannels())
+               * sizeof (float);
+    };
+
+    size_t totalBytes = 0;
+    for (const auto& e : looperUndoStack)
+        totalBytes += bytesOf (e);
+
+    while (! looperUndoStack.empty()
+           && ((int) looperUndoStack.size() > kMaxSteps
+               || (totalBytes > kMaxBytes && looperUndoStack.size() > 1)))
+    {
+        totalBytes -= bytesOf (looperUndoStack.front());
+        looperUndoStack.erase (looperUndoStack.begin());
+    }
+}
+
 void MainComponent::clearLiveLooperInfo()
 {
     looperLiveBank       = -1;
     looperLiveKind       = 0;
     looperLiveNamedIndex = -1;
+    clearLooperUndoHistory();
 }
 
 void MainComponent::loadBankLoopNow (int bankIdx)
@@ -7397,6 +7528,10 @@ void MainComponent::loadBankLoopNow (int bankIdx)
 
     gjmManager.ensureBankReady (bankIdx);
     auto& lib = gjmManager.banks[bankIdx].looper;
+
+    const int previousLiveBank  = looperLiveBank;
+    const int previousLiveKind  = looperLiveKind;
+    const int previousNamedIdx  = looperLiveNamedIndex;
 
     const LooperClipInfo* clip = nullptr;
     int kind = 0;
@@ -7417,6 +7552,15 @@ void MainComponent::loadBankLoopNow (int bankIdx)
         clip = &lib.loops[(size_t) namedIndex];
         kind = LooperBankState::kActiveNamed;
     }
+
+    // Reloading the exact same loop (e.g. Stop-parks the temp loop right after
+    // an overdub) keeps its Undo history; loading any other loop clears it.
+    const bool sameLoop = (kind != 0
+                           && bankIdx == previousLiveBank
+                           && kind == previousLiveKind
+                           && namedIndex == previousNamedIdx);
+    if (! sameLoop)
+        clearLooperUndoHistory();
 
     ++looperAnalysisToken;
     looperAnalysisPending = false;
@@ -7446,7 +7590,21 @@ void MainComponent::loadBankLoopNow (int bankIdx)
     looperLiveKind       = kind;
     looperLiveNamedIndex = namedIndex;
 
-    const double bpm = clip->bpm;
+    const double loopSeconds = (clip->numSamples > 0 && clip->sampleRate > 0.0)
+                                   ? (double) clip->numSamples / clip->sampleRate
+                                   : 0.0;
+    const double bpm = LoopTempo::snapBpmToLoopLength (clip->bpm, loopSeconds);
+
+    if (bpm > 0.0 && std::abs (bpm - clip->bpm) > 1e-9)
+    {
+        // Persist the corrected whole-beat BPM with the stored loop.
+        if (kind == LooperBankState::kActiveTemp)
+            lib.tempLoop.bpm = bpm;
+        else if (namedIndex >= 0 && namedIndex < (int) lib.loops.size())
+            lib.loops[(size_t) namedIndex].bpm = bpm;
+        writeBankLooperMetadata (bankIdx);
+    }
+
     looperDetectedBpm.store (bpm > 0.0 ? bpm : 0.0, std::memory_order_relaxed);
     if (bpm > 0.0)
         applyLooperTempo (bpm);
@@ -7597,12 +7755,62 @@ void MainComponent::looperOverdubRequested()
         return;
     }
 
+    // Snapshot the pre-overdub loop; on Stop Ovd this becomes the Undo target.
+    looperOverdubBaseline.setSize (0, 0);
+    looperEngine.copyLoopStereo (looperOverdubBaseline);
+    looperOverdubBaselineBpm = looperDetectedBpm.load (std::memory_order_relaxed);
+    looperOverdubBaselineValid = looperOverdubBaseline.getNumSamples() > 0;
+
     looperPendingLoadBank = -1;
     looperStopAfterOverdubFinalize = false;
     looperOverdubFinalizePending = false;
     looperEngine.setVolume (looperVolume);
     looperEngine.startOverdub();
     looperOverdubActive = true;
+    updateLooperUi();
+}
+
+void MainComponent::looperUndoRequested()
+{
+    const int req   = looperEngine.getRequestedState();
+    const int state = looperEngine.getState();
+    if (req == LooperEngine::Recording || state == LooperEngine::Recording
+        || looperOverdubActive || looperOverdubFinalizePending
+        || looperEngine.isOverdubRequested() || looperEngine.isOverdubActive())
+        return;
+
+    if (looperUndoStack.empty())
+        return;
+
+    const int ownerBank = looperLiveBank;
+    if (ownerBank < 0 || ownerBank >= GjmManager::kNumBanks)
+        return;
+
+    auto entry = std::move (looperUndoStack.back());
+    looperUndoStack.pop_back();
+
+    if (! looperEngine.replaceLoopSamples (entry.audio))
+    {
+        looperUndoStack.push_back (std::move (entry));
+        sampleCard.showTrimToast ("Undo is not available right now", true);
+        updateLooperUi();
+        return;
+    }
+
+    // The audio changed: cancel any pending BPM analysis from the newer take.
+    ++looperAnalysisToken;
+    looperAnalysisPending = false;
+    looperDetectedBpm.store (entry.bpm, std::memory_order_relaxed);
+
+    const double sr = looperEngine.getSampleRate();
+    if (sr > 0.0 && entry.audio.getNumSamples() > 0)
+        saveLooperTempSnapshot (entry.audio, sr, ownerBank,
+                                looperSourceMode.load (std::memory_order_relaxed),
+                                entry.bpm);
+
+    if (entry.bpm > 0.0)
+        applyLooperTempo (entry.bpm);
+
     updateLooperUi();
 }
 
@@ -8015,6 +8223,9 @@ void MainComponent::applyLooperTempo (double bpm)
 
 void MainComponent::updateLooperUi()
 {
+    monitorUseLooperInput.store (sampleCard.getActiveTab() == 5,
+                                 std::memory_order_relaxed);
+
     processPendingLooperLoad();
 
     // Once the audio thread has stopped layering input, snapshot the overdubbed
@@ -8037,6 +8248,9 @@ void MainComponent::updateLooperUi()
                 looperSourceMode.load (std::memory_order_relaxed),
                 looperDetectedBpm.load (std::memory_order_relaxed));
         }
+
+        // This completed overdub becomes an Undo step.
+        pushLooperUndoBaseline();
 
         looperOverdubFinalizePending = false;
 
@@ -8098,9 +8312,11 @@ void MainComponent::updateLooperUi()
             auto safeThis = juce::Component::SafePointer<MainComponent> (this);
             backgroundThreads.addJob ([safeThis, mono, sr, token, ownerBank, tempFile]() mutable
             {
-                const double bpm = LoopTempo::estimateBpm (
-                    mono->empty() ? nullptr : mono->data(),
-                    (int) mono->size(), sr);
+                const double bpm = LoopTempo::snapBpmToLoopLength (
+                    LoopTempo::estimateBpm (
+                        mono->empty() ? nullptr : mono->data(),
+                        (int) mono->size(), sr),
+                    (double) mono->size() / sr);
 
                 juce::MessageManager::callAsync ([safeThis, bpm, token, ownerBank, tempFile]()
                 {
@@ -8236,6 +8452,13 @@ void MainComponent::updateLooperUi()
                                 recSeconds, loopSeconds,
                                 looperDetectedBpm.load (std::memory_order_relaxed),
                                 progress, inputName);
+
+    const bool undoAvailable = ! looperUndoStack.empty()
+                               && ! recording && ! overdubbing
+                               && ! looperOverdubFinalizePending
+                               && ! looperStopAfterOverdubFinalize
+                               && state != LooperEngine::Recording;
+    sampleCard.setLooperUndoAvailable (undoAvailable);
 }
 
 void MainComponent::beginRecording (int inputSourceId)

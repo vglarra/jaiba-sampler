@@ -181,4 +181,33 @@ namespace LoopTempo
 
         return bpm;
     }
+
+    // Loop phrases are typically a whole number of beats/bars.  The onset
+    // autocorrelation can be a percent or so off (e.g. 132.06 BPM for a 3.682 s
+    // 8-beat loop), which makes the beat grid not fit the loop: the last beat
+    // arrives early and mutates into a flam when the loop wraps.  Snap the BPM
+    // to the nearest whole-beat count over the actual loop duration so the
+    // click grid and loop downbeat stay aligned on every pass.  Only accept the
+    // snap when it is a modest correction (≤ 10%), to avoid stretching
+    // deliberately odd-length phrases.
+    inline double snapBpmToLoopLength (double bpm, double loopSeconds)
+    {
+        if (bpm <= 0.0 || loopSeconds <= 0.0)
+            return bpm;
+
+        const double rawBeats = loopSeconds * bpm / 60.0;
+        if (rawBeats < 0.5)
+            return bpm;
+
+        const double beats   = std::max (1.0, std::round (rawBeats));
+        const double snapped = beats * 60.0 / loopSeconds;
+
+        if (snapped < 40.0 || snapped > 240.0)
+            return bpm;
+
+        if (std::abs (snapped - bpm) > bpm * 0.10)
+            return bpm;
+
+        return snapped;
+    }
 }
