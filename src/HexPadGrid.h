@@ -83,6 +83,7 @@ public:
     State getState() const { return currentState; }
     bool hasSampleName() const { return sampleName.isNotEmpty(); }
     int getPadIndex() const { return padIndex; }
+    const juce::Path& getCachedPath() const { return cachedPath; }
 
     void setMidiFreezeLocked (bool locked) { midiFreezeLocked = locked; repaint(); }
     void setTrackEditActive (bool active) { trackEditActive = active; trackEditBlinkOn = active; repaint(); }
@@ -384,6 +385,26 @@ public:
 
     int getSelectedPadIndex() const { return selectedIndex; }
 
+    // Editor overlay state: dims the physical grid while the floating Edit Card
+    // is open.  Purely visual; does not affect audio/MIDI paths.
+    void setEditOverlayActive (bool active)
+    {
+        if (editOverlayActive == active)
+            return;
+        editOverlayActive = active;
+        repaint();
+    }
+
+    bool isEditOverlayActive() const { return editOverlayActive; }
+
+    // Centre of a pad in this grid's local coordinates (used to bloom the Edit Card).
+    juce::Point<float> getPadCentre (int idx) const
+    {
+        if (auto* p = padAt (idx))
+            return p->getBounds().getCentre().toFloat();
+        return getLocalBounds().getCentre().toFloat();
+    }
+
     std::function<void(int)> onPadSelected;
     std::function<void(int)> onPadTriggered;
     std::function<void(int)> onPadReleased;
@@ -410,6 +431,37 @@ public:
                         (int) originX, 8,
                         (int) (clusterW * 0.5f), 18,
                         juce::Justification::centred, false);
+        }
+    }
+
+    // Drawn after the child HexPads so the dim layer actually covers them.
+    // Triggered pads are re-drawn on top so live sensor hits remain readable.
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! editOverlayActive)
+            return;
+
+        g.setColour (Theme::richBlack().withAlpha (0.55f));
+        g.fillRect (getLocalBounds());
+
+        for (const auto& padPtr : pads)
+        {
+            if (padPtr == nullptr
+                || padPtr->getState() != HexPad::State::Triggered
+                || padPtr->getCachedPath().isEmpty())
+                continue;
+
+            g.saveState();
+            g.addTransform (juce::AffineTransform::translation (
+                (float) padPtr->getX(), (float) padPtr->getY()));
+            const auto& path = padPtr->getCachedPath();
+            g.setColour (Theme::padHitFill().withAlpha (0.50f));
+            g.strokePath (path, juce::PathStrokeType (12.0f));
+            g.setColour (Theme::padHitFill());
+            g.fillPath (path);
+            g.setColour (Theme::padHitBorder());
+            g.strokePath (path, juce::PathStrokeType (3.5f));
+            g.restoreState();
         }
     }
 
@@ -516,6 +568,7 @@ private:
     int selectedIndex = -1;
     int trackEditIndex = -1;
     bool trackEditBlinkOn = false;
+    bool editOverlayActive = false;
 
     float scale = 0.0f;
     float originX = 0.0f;

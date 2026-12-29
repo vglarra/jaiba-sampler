@@ -749,6 +749,15 @@ private:
     bool              hexViewMode = false;
     void setHexViewMode (bool shouldShowHex);
 
+    // Explicit Edit toggle + floating artistic SampleCard overlay for Hex View.
+    // No double-click/long-press is used to open the editor.
+    juce::TextButton  editPadButton { "Edit" };
+    bool              hexEditOverlayOpen = false;
+    juce::ComponentAnimator hexEditAnimator;
+    void setHexEditOverlay (bool open);
+    juce::Rectangle<int> getHexEditCardBounds() const;
+    juce::Rectangle<int> getHexEditBloomBounds() const;
+
     // True when the "Fullscreen (hide OS bar)" display mode is active. On Linux
     // this is driven by an X11 _NET_WM_STATE_FULLSCREEN request (JUCE's
     // setFullScreen only maximises a native-titlebar window there).

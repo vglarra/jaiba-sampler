@@ -140,6 +140,16 @@ public:
                        : rowGrid.getSelectedPadIndex();
     }
 
+    void setHexEditOverlayActive (bool active)
+    {
+        hexGrid.setEditOverlayActive (active);
+    }
+
+    juce::Point<float> getHexPadCentre (int idx) const
+    {
+        return hexGrid.getPadCentre (idx);
+    }
+
     std::function<void(int)> onPadSelected;
     std::function<void(int)> onPadTriggered;
     std::function<void(int)> onPadReleased;

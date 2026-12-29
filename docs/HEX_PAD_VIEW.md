@@ -65,3 +65,20 @@ adjusted in one place if the wiring order changes.
 - A fixed **10 px horizontal gap** separates the left and right hemisphere groups;
   tiles inside each hemisphere still touch edge-to-edge.
 - The bank row and top toolbar remain visible in hex view.
+
+## Hex Performance View + Expandable Edit Card
+
+- The Hex View stays in pure performance mode by default: `sampleCard` is hidden and pad taps only select/trigger.
+- A dedicated **Edit** toggle appears in the hex top bar. It opens the existing
+  `SampleCard` as a centered floating overlay (about 72% of the hex area, clamped
+  to 900x620) with chamfered corners, a 92% dark-green panel, a 2px banglad-green
+  border/glow and a dedicated **Close** button.
+- While Edit is open, the hex grid is dimmed with
+  `Theme::richBlack().withAlpha(0.55f)`; triggered pads are redrawn above the dim
+  layer so live sensor hits remain visible.
+- Tapping a visible hex pad while Edit is open still selects and triggers it, and
+  the overlay updates through the existing `onPadSelected` -> `updateUIFromSettings`
+  flow. No double-click/long-press edit gesture is used.
+- Open/close uses a 140–160 ms `ComponentAnimator` bloom/collapse from the selected
+  hex centre; the animator timer stops when finished.
+- Audio callback, MIDI collector and Synthesiser noteOn/noteOff paths are unchanged.

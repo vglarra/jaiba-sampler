@@ -683,6 +683,24 @@ MainComponent::MainComponent()
       };
       addAndMakeVisible (hexViewButton);
 
+      // Explicit Edit toggle for Hex View.  It only opens/closes the floating
+      // Edit Card; pad taps never open the editor (no double-click/long-press).
+      editPadButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+      editPadButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+      editPadButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+      editPadButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
+      editPadButton.setClickingTogglesState (true);
+      editPadButton.setTooltip ("Open/close the floating pad editor over the Hex View");
+      editPadButton.onClick = [this]
+      {
+          setHexEditOverlay (editPadButton.getToggleState());
+      };
+      editPadButton.setVisible (false);
+      addAndMakeVisible (editPadButton);
+
+      sampleCard.onHexOverlayClose = [this] { setHexEditOverlay (false); };
+      hexEditAnimator.addChangeListener (this);
+
       // ── Master EQ: restore saved bands and wire the EQ editor ──────────────
       {
           float f[3], g[3];
@@ -1096,6 +1114,8 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    hexEditAnimator.removeChangeListener (this);
+    hexEditAnimator.cancelAllAnimations (false);
     heartbeatThread.stopThread(500);
     masterVolumeKnob.setLookAndFeel(nullptr);
     cpuTimer.stopTimer();
@@ -1978,6 +1998,8 @@ void MainComponent::paint(juce::Graphics& g)
     g.drawRect(masterVolumeKnob.getBounds(), 1);
     if (hexViewButton.isVisible())
         g.drawRect(hexViewButton.getBounds(), 1);
+    if (editPadButton.isVisible())
+        g.drawRect(editPadButton.getBounds(), 1);
 }
 
 void MainComponent::paintOverChildren(juce::Graphics& g)
@@ -2084,6 +2106,8 @@ void MainComponent::resized()
         bar.removeFromLeft (6);
         hexViewButton.setBounds (bar.removeFromRight (84).withSizeKeepingCentre (84, ctrlH));
         bar.removeFromRight (8);
+        editPadButton.setBounds (bar.removeFromRight (80).withSizeKeepingCentre (80, ctrlH));
+        bar.removeFromRight (8);
 
         midiActivityLight.toFront (false);
         maximizeButton.toFront (false);
@@ -2129,8 +2153,10 @@ void MainComponent::resized()
         rightSide.removeFromLeft (8);
         testToneButton.setBounds    (rightSide.removeFromLeft (88).withSizeKeepingCentre (88, 46));
 
-        // Physical hex pad view toggle, in the free middle of the top bar.
+        // Hex View toggle + Edit overlay toggle, in the free middle of the top bar.
         hexViewButton.setBounds (topBar.removeFromRight (104).withSizeKeepingCentre (104, 40));
+        topBar.removeFromRight (8);
+        editPadButton.setBounds (topBar.removeFromRight (84).withSizeKeepingCentre (84, 40));
         topBar.removeFromRight (8);
 
         // "EXIT FULLSCREEN" — centred in the top bar's free middle space, shown
@@ -2249,6 +2275,16 @@ void MainComponent::resized()
         const int padGridH   = bottomPadRowBottom - padGridTop;
         padGrid.setRowHeight (padRowH);
         padGrid.setBounds    (0, padGridTop, getWidth(), padGridH);
+    }
+
+    // Floating Edit Card sits above the hex grid; never overwrite an active
+    // animation's interpolated bounds while it is running.
+    if (hexViewMode && hexEditOverlayOpen)
+    {
+        sampleCard.setVisible (true);
+        if (! hexEditAnimator.isAnimating (&sampleCard))
+            sampleCard.setBounds (getHexEditCardBounds());
+        sampleCard.toFront (false);
     }
 
     // =========================================================
@@ -2390,6 +2426,21 @@ void MainComponent::toggleSineWave()
 
 void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
+    if (source == &hexEditAnimator)
+    {
+        // Close animation finished: collapse back to pure Hex Performance View.
+        if (hexViewMode && ! hexEditOverlayOpen
+            && ! hexEditAnimator.isAnimating (&sampleCard))
+        {
+            sampleCard.setVisible (false);
+            sampleCard.setAlpha (1.0f);
+            sampleCard.setHexOverlayMode (false);
+            padGrid.setHexEditOverlayActive (false);
+            padGrid.repaint();
+        }
+        return;
+    }
+
     if (source == &deviceManager)
     {
         updateDeviceInfo();
@@ -4288,9 +4339,22 @@ void MainComponent::setHexViewMode (bool shouldShowHex)
         maximizeButton.setButtonText ("Max");
     }
 
+    if (! shouldShowHex)
+    {
+        // Leaving Hex View always collapses the Edit Card immediately and
+        // restores the normal Studio layout.
+        hexEditAnimator.cancelAnimation (&sampleCard, false);
+        hexEditOverlayOpen = false;
+        editPadButton.setToggleState (false, juce::dontSendNotification);
+        padGrid.setHexEditOverlayActive (false);
+        sampleCard.setHexOverlayMode (false);
+        sampleCard.setAlpha (1.0f);
+    }
+
     hexViewMode = shouldShowHex;
     hexViewButton.setToggleState (hexViewMode, juce::dontSendNotification);
     hexViewButton.setButtonText (hexViewMode ? "Row View" : "Hex View");
+    editPadButton.setVisible (hexViewMode);
 
     if (hexViewMode && vizMode)
     {
@@ -4302,15 +4366,106 @@ void MainComponent::setHexViewMode (bool shouldShowHex)
 
     padGrid.setHexMode (hexViewMode);
 
-    // The physical hex layout uses the whole central area, so the card, meter
-    // and loop launcher are hidden while it is shown; the top bar, bank row and
-    // bottom controls stay available.
-    sampleCard.setVisible (! hexViewMode && ! vizMode);
+    // Pure Hex Performance View keeps sampleCard hidden unless Edit is ON.
+    const bool showEditOverlay = hexViewMode && hexEditOverlayOpen;
+    sampleCard.setVisible ((! hexViewMode && ! vizMode) || showEditOverlay);
     fftVisualizer.setVisible (! hexViewMode && vizMode);
     levelMeter.setVisible (! hexViewMode);
     slotLauncher.setVisible (! hexViewMode);
 
+    if (showEditOverlay)
+        sampleCard.toFront (false);
+
     resized();
+    repaint();
+}
+
+juce::Rectangle<int> MainComponent::getHexEditCardBounds() const
+{
+    auto area = padGrid.getBounds();
+    if (area.isEmpty())
+        area = getLocalBounds();
+
+    const int maxW = juce::jmax (80, juce::jmin (900, area.getWidth() - 24));
+    const int maxH = juce::jmax (80, juce::jmin (620, area.getHeight() - 24));
+
+    int w = juce::jmin (maxW, juce::jmax (320, juce::roundToInt (area.getWidth()  * 0.72f)));
+    int h = juce::jmin (maxH, juce::jmax (260, juce::roundToInt (area.getHeight() * 0.72f)));
+
+    return area.withSizeKeepingCentre (w, h);
+}
+
+juce::Rectangle<int> MainComponent::getHexEditBloomBounds() const
+{
+    const auto finalB = getHexEditCardBounds();
+    const int w = juce::jmax (80, finalB.getWidth()  / 7);
+    const int h = juce::jmax (60, finalB.getHeight() / 5);
+
+    juce::Point<float> centre = finalB.getCentre().toFloat();
+    if (padGrid.getSelectedPadIndex() >= 0)
+        centre = padGrid.getHexPadCentre (padGrid.getSelectedPadIndex())
+               + padGrid.getPosition().toFloat();
+
+    return juce::Rectangle<int> (
+        juce::roundToInt (centre.x - (float) w * 0.5f),
+        juce::roundToInt (centre.y - (float) h * 0.5f),
+        w, h);
+}
+
+void MainComponent::setHexEditOverlay (bool open)
+{
+    if (! hexViewMode)
+    {
+        editPadButton.setToggleState (false, juce::dontSendNotification);
+        return;
+    }
+
+    if (open)
+    {
+        if (hexEditOverlayOpen)
+            return;
+
+        // No selected pad -> fall back to pad 1 so the card always has content.
+        if (padGrid.getSelectedPadIndex() < 0)
+            padGrid.selectPad (0);
+
+        hexEditOverlayOpen = true;
+        editPadButton.setToggleState (true, juce::dontSendNotification);
+        padGrid.setHexEditOverlayActive (true);
+
+        sampleCard.setHexOverlayMode (true);
+        sampleCard.setVisible (true);
+        sampleCard.toFront (false);
+
+        const auto finalBounds = getHexEditCardBounds();
+        const auto bloomBounds = getHexEditBloomBounds();
+
+        hexEditAnimator.cancelAnimation (&sampleCard, false);
+        sampleCard.setAlpha (0.0f);
+        sampleCard.setBounds (bloomBounds);
+        hexEditAnimator.animateComponent (&sampleCard, finalBounds, 1.0f, 160,
+                                          false, 0.0, 1.0);
+    }
+    else
+    {
+        if (! hexEditOverlayOpen && ! hexEditAnimator.isAnimating (&sampleCard))
+        {
+            editPadButton.setToggleState (false, juce::dontSendNotification);
+            padGrid.setHexEditOverlayActive (false);
+            return;
+        }
+
+        hexEditOverlayOpen = false;
+        editPadButton.setToggleState (false, juce::dontSendNotification);
+
+        // Collapse back toward the selected hexagon; the animator's completion
+        // callback hides sampleCard and clears the dim layer.
+        const auto collapseBounds = getHexEditBloomBounds();
+        hexEditAnimator.cancelAnimation (&sampleCard, false);
+        hexEditAnimator.animateComponent (&sampleCard, collapseBounds, 0.0f, 140,
+                                          false, 0.0, 1.0);
+    }
+
     repaint();
 }
 

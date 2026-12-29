@@ -893,6 +893,22 @@ juce::TextButton::ConnectedOnRight);
         // Use a custom LookAndFeel to make the + text bold and draw border
         addButton.setLookAndFeel(&boldPlusLaf);
         addAndMakeVisible(addButton);
+
+        // Hex Edit Card header controls (visible only while hosted as overlay).
+        hexOverlayTitleLabel.setText ("EDIT PAD", juce::dontSendNotification);
+        hexOverlayTitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
+        hexOverlayTitleLabel.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        hexOverlayTitleLabel.setJustificationType (juce::Justification::centredLeft);
+        addChildComponent (hexOverlayTitleLabel);
+
+        hexOverlayCloseButton.setButtonText ("Close");
+        hexOverlayCloseButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+        hexOverlayCloseButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
+        hexOverlayCloseButton.onClick = [this]
+        {
+            if (onHexOverlayClose) onHexOverlayClose();
+        };
+        addChildComponent (hexOverlayCloseButton);
         
         // Configure Prev button (top right)
         prevButton.setButtonText("Prev");
@@ -2444,8 +2460,10 @@ juce::TextButton::ConnectedOnRight);
     void resized() override
     {
         auto area = getLocalBounds();
-        // Add margin around the entire card content (10px on each side)
-        area.reduce(10, 10);
+        // Keep the same content budget in both layouts; the chamfered overlay
+        // just uses a slightly larger edge inset.  (No extra header row, so the
+        // existing tabs stay usable at compact overlay heights.)
+        area.reduce (hexOverlayMode ? 12 : 10, hexOverlayMode ? 12 : 10);
 
         // Track-edit banner: reserve a strip while a track is borrowed for editing.
         if (trackEditing)
@@ -2508,6 +2526,13 @@ juce::TextButton::ConnectedOnRight);
         prevButton.setBounds(topRow.removeFromRight(60).withSizeKeepingCentre(56, kTopBtnH));
         // Step description label: fills remaining space on the right, flush left of Prev
         stepDescriptionLabel.setBounds(topRow.removeFromRight(140).withSizeKeepingCentre(136, kTopBtnH));
+        stepDescriptionLabel.setVisible (! hexOverlayMode);
+        if (hexOverlayMode)
+        {
+            auto overlaySlot = stepDescriptionLabel.getBounds();
+            hexOverlayTitleLabel.setBounds (overlaySlot.removeFromLeft (62).reduced (2, 0));
+            hexOverlayCloseButton.setBounds (overlaySlot.removeFromRight (76).reduced (2, 2));
+        }
         
         // Add 5px margin between top row and waveform
         area.removeFromTop(5);
@@ -2826,8 +2851,69 @@ juce::TextButton::ConnectedOnRight);
         bottomInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
     }
     
+    // Connected from MainComponent while hosted in the Hex View Edit Card.
+    std::function<void()> onHexOverlayClose;
+
+    // Switches SampleCard into the floating chamfered Hex Edit Card skin.
+    // Normal Studio View stays completely unchanged when false.
+    void setHexOverlayMode (bool active)
+    {
+        if (hexOverlayMode == active)
+            return;
+        hexOverlayMode = active;
+        hexOverlayTitleLabel.setVisible (active);
+        hexOverlayCloseButton.setVisible (active);
+        resized();
+        repaint();
+    }
+
+    bool isHexOverlayMode() const { return hexOverlayMode; }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! hexOverlayMode)
+            return;
+        const auto cardPath = makeHexOverlayPath (getLocalBounds().toFloat().reduced (4.0f));
+        g.setColour (juce::Colour (0xFF00E676));
+        g.strokePath (cardPath, juce::PathStrokeType (2.0f));
+    }
+
     void paint(juce::Graphics& g) override
     {
+        if (hexOverlayMode)
+        {
+            const auto cardPath = makeHexOverlayPath (getLocalBounds().toFloat().reduced (4.0f));
+
+            // Subtle outer glow + chamfered dark-green glass panel.
+            g.setColour (juce::Colour (0xFF00E676).withAlpha (0.10f));
+            g.strokePath (cardPath, juce::PathStrokeType (12.0f));
+            g.setColour (juce::Colour (0xFF00E676).withAlpha (0.18f));
+            g.strokePath (cardPath, juce::PathStrokeType (7.0f));
+            g.setColour (juce::Colour (0xFF001C1C).withAlpha (0.92f));
+            g.fillPath (cardPath);
+            g.setColour (juce::Colour (0xFF00E676));
+            g.strokePath (cardPath, juce::PathStrokeType (2.0f));
+
+            if (!footerBounds.isEmpty())
+            {
+                g.saveState();
+                g.reduceClipRegion (cardPath);
+                g.setColour (juce::Colour (0xFF001C1C).withAlpha (0.96f));
+                g.fillRect (footerBounds);
+                g.restoreState();
+                g.setColour (juce::Colour (0x4000E676));
+                g.drawHorizontalLine (footerBounds.getY(),
+                                      (float)footerBounds.getX(),
+                                      (float)footerBounds.getRight());
+            }
+
+            g.setColour (juce::Colour (0x4000E676));
+            for (auto* child : getChildren())
+                if (child->isVisible() && dynamic_cast<juce::TextButton*> (child) != nullptr)
+                    g.drawRect (child->getBounds(), 1);
+            return;
+        }
+
         // Draw card background — a glow dark blue while a track is being edited.
         if (trackEditing)
         {
@@ -5870,6 +5956,9 @@ void adjustPitchUp()
 
     // Track-edit (borrow-pad) state
     bool trackEditing = false;
+    bool hexOverlayMode = false;
+    juce::Label hexOverlayTitleLabel;
+    juce::TextButton hexOverlayCloseButton { "Close" };
     
     // Audio components
     juce::AudioFormatManager& formatManager;
@@ -7370,6 +7459,21 @@ public:
     }
 
 private:
+    static juce::Path makeHexOverlayPath (juce::Rectangle<float> b)
+    {
+        const float cut = juce::jmin (16.0f, juce::jmin (b.getWidth(), b.getHeight()) * 0.08f);
+        juce::Path p;
+        p.startNewSubPath (b.getX() + cut, b.getY());
+        p.lineTo (b.getRight() - cut, b.getY());
+        p.lineTo (b.getRight(), b.getY() + cut);
+        p.lineTo (b.getRight(), b.getBottom() - cut);
+        p.lineTo (b.getRight() - cut, b.getBottom());
+        p.lineTo (b.getX() + cut, b.getBottom());
+        p.lineTo (b.getX(), b.getBottom() - cut);
+        p.lineTo (b.getX(), b.getY() + cut);
+        p.closeSubPath();
+        return p;
+    }
 
     // Normalized scroll position [0, 1] — 0 = fully left, 1 = fully right.
     float getScrollPositionNormalized() const
