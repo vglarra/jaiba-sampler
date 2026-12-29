@@ -70,47 +70,48 @@ public:
         auto styleButton = [] (juce::TextButton& b, juce::Colour base)
         {
             b.setColour (juce::TextButton::buttonColourId, base);
-            b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
-            b.setColour (juce::TextButton::textColourOnId, juce::Colour (0xFF111111));
+            b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
+            b.setColour (juce::TextButton::textColourOnId, juce::Colour (0xFF021A1A));
         };
 
-        styleButton (loopRecButton, juce::Colour (0xFF8B2500));
+        styleButton (loopRecButton, juce::Colour (0xFFD9534F));
         loopRecButton.setButtonText ("Loop Rec");
         loopRecButton.setClickingTogglesState (true);
-        loopRecButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFE84A1A));
-        loopRecButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF111111));
+        loopRecButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFD9534F));
+        loopRecButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFFF5F9F8));
         loopRecButton.setTooltip ("Record a new loop; press again to stop recording and start looping");
         loopRecButton.onClick = [this] { if (onLoopRec) onLoopRec(); };
         addAndMakeVisible (loopRecButton);
 
-        styleButton (stopButton, juce::Colour (0xFF4A4A4A));
+        styleButton (stopButton, juce::Colour (0xFF001C1C));
         stopButton.setButtonText ("Stop");
         stopButton.setTooltip ("Stop recording and auto-loop, or stop loop playback");
         stopButton.onClick = [this] { if (onStop) onStop(); };
         addAndMakeVisible (stopButton);
 
-        styleButton (playButton, juce::Colour (0xFF2F6B4F));
+        styleButton (playButton, juce::Colour (0xFF00E676));
+        playButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
         playButton.setButtonText ("Play");
         playButton.setTooltip ("Play the existing loop");
         playButton.onClick = [this] { if (onPlay) onPlay(); };
         addAndMakeVisible (playButton);
 
-        styleButton (overdubButton, juce::Colour (0xFF4F3F8B));
+        styleButton (overdubButton, juce::Colour (0xFF001C1C));
         overdubButton.setButtonText ("Overdub");
         overdubButton.setClickingTogglesState (true);
-        overdubButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF9B5CFF));
-        overdubButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF111111));
+        overdubButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+        overdubButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF021A1A));
         overdubButton.setTooltip ("Layer the selected source onto the current loop while it plays; press again to stop overdubbing");
         overdubButton.onClick = [this] { if (onOverdubRequested) onOverdubRequested(); };
         addAndMakeVisible (overdubButton);
 
-        styleButton (clearButton, juce::Colour (0xFF4A2A1A));
+        styleButton (clearButton, juce::Colour (0xFFD9534F));
         clearButton.setButtonText ("Clear");
         clearButton.setTooltip ("Erase the loop");
         clearButton.onClick = [this] { if (onClear) onClear(); };
         addAndMakeVisible (clearButton);
 
-        styleButton (undoButton, juce::Colour (0xFF6B4A1A));
+        styleButton (undoButton, juce::Colour (0xFF001C1C));
         undoButton.setButtonText ("Undo");
         undoButton.setTooltip ("Remove the last overdubbed phrase");
         undoButton.onClick = [this] { if (onUndoRequested) onUndoRequested(); };
@@ -118,7 +119,7 @@ public:
 
         auto styleLabel = [this] (juce::Label& l, float size = 12.0f)
         {
-            l.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+            l.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
             l.setFont (juce::Font (size));
             l.setJustificationType (juce::Justification::centredLeft);
             addAndMakeVisible (l);
@@ -136,10 +137,10 @@ public:
         for (const auto& input : JaibaInput::kSources)
             sourceCombo.addItem (input.label,
                                  LooperSourceMode::makeDirectInput (input.id) + 1);
-        sourceCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-        sourceCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-        sourceCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF4A4A4A));
-        sourceCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFFCECECE));
+        sourceCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+        sourceCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+        sourceCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+        sourceCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF00E676));
         sourceCombo.setSelectedId (LooperSourceMode::kDefault + 1, juce::dontSendNotification);
         sourceCombo.setTooltip ("What the Looper records: the Rec-tab source, the sampler "
                                 "pad/sequencer mix, both, or a specific sound-card input "
@@ -159,7 +160,7 @@ public:
         addAndMakeVisible (inputMeter);
 
         styleLabel (bpmLabel, 13.0f);
-        bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF9DC95C));
+        bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         bpmLabel.setText ("BPM: --", juce::dontSendNotification);
 
         styleLabel (lengthLabel);
@@ -171,10 +172,10 @@ public:
         // Shared metronome controls (same state as the Rec and Seq tabs).
         metronomeButton.setButtonText ("Metro");
         metronomeButton.setClickingTogglesState (true);
-        metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
-        metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00CF7F));
-        metronomeButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
-        metronomeButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+        metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+        metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+        metronomeButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+        metronomeButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
         metronomeButton.setTooltip ("Standalone metronome (same control as the Rec tab)");
         metronomeButton.onClick = [this]
         {
@@ -187,9 +188,9 @@ public:
         metronomeVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         metronomeVolumeSlider.setRange (0.0, 1.0, 0.01);
         metronomeVolumeSlider.setValue (0.5, juce::dontSendNotification);
-        metronomeVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
-        metronomeVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
-        metronomeVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+        metronomeVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF001C1C));
+        metronomeVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00E676));
+        metronomeVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFF5F9F8));
         metronomeVolumeSlider.setTooltip ("Metronome volume");
         metronomeVolumeSlider.onValueChange = [this]
         {
@@ -200,7 +201,7 @@ public:
         addAndMakeVisible (metronomeVolumeSlider);
 
         metronomeVolumeValue.setText ("50%", juce::dontSendNotification);
-        metronomeVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        metronomeVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         metronomeVolumeValue.setFont (juce::Font (11.0f, juce::Font::bold));
         metronomeVolumeValue.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (metronomeVolumeValue);
@@ -208,10 +209,10 @@ public:
         // Shared input monitoring controls (same state as the Rec tab).
         monitorButton.setButtonText ("Monitor");
         monitorButton.setClickingTogglesState (true);
-        monitorButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
-        monitorButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00CF7F));
-        monitorButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
-        monitorButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+        monitorButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+        monitorButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+        monitorButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+        monitorButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
         monitorButton.setTooltip ("Monitor the selected Loop input on the chosen output. "
                                   "OFF by default to prevent feedback.");
         monitorButton.onClick = [this]
@@ -224,10 +225,10 @@ public:
         for (int i = 0; i < JaibaMonitor::kNumRoutes; ++i)
             monitorOutCombo.addItem (JaibaMonitor::kRoutes[i].label,
                                      JaibaMonitor::kRoutes[i].id + 1);
-        monitorOutCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-        monitorOutCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-        monitorOutCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF4A4A4A));
-        monitorOutCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFFCECECE));
+        monitorOutCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+        monitorOutCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+        monitorOutCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+        monitorOutCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF00E676));
         monitorOutCombo.setSelectedId (JaibaMonitor::kDefaultRouteId + 1,
                                        juce::dontSendNotification);
         monitorOutCombo.setTooltip ("Monitor output destination. Out 1-2 (main) adds "
@@ -240,7 +241,7 @@ public:
         addAndMakeVisible (monitorOutCombo);
 
         monitorVolumeLabel.setText ("Vol", juce::dontSendNotification);
-        monitorVolumeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        monitorVolumeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         monitorVolumeLabel.setFont (juce::Font (11.0f));
         monitorVolumeLabel.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (monitorVolumeLabel);
@@ -249,9 +250,9 @@ public:
         monitorVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         monitorVolumeSlider.setRange (0.0, 1.0, 0.01);
         monitorVolumeSlider.setValue (1.0, juce::dontSendNotification);
-        monitorVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
-        monitorVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
-        monitorVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+        monitorVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF001C1C));
+        monitorVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00E676));
+        monitorVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFF5F9F8));
         monitorVolumeSlider.setTooltip ("Monitor output volume (does not affect recording or pads)");
         monitorVolumeSlider.onValueChange = [this]
         {
@@ -262,7 +263,7 @@ public:
         addAndMakeVisible (monitorVolumeSlider);
 
         monitorVolumeValue.setText ("100%", juce::dontSendNotification);
-        monitorVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        monitorVolumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         monitorVolumeValue.setFont (juce::Font (11.0f, juce::Font::bold));
         monitorVolumeValue.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (monitorVolumeValue);
@@ -271,7 +272,7 @@ public:
                            juce::dontSendNotification);
         hintLabel.setTooltip ("Sampler mix records pads + sequencer (metronome and test tone "
                               "are excluded; loop playback is never fed back into a new take).");
-        hintLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF888888));
+        hintLabel.setColour (juce::Label::textColourId, juce::Colour (0xA6F5F9F8));
         hintLabel.setFont (juce::Font (11.0f));
         hintLabel.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (hintLabel);
@@ -280,9 +281,9 @@ public:
         volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         volumeSlider.setRange (0.0, 1.0, 0.01);
         volumeSlider.setValue (1.0, juce::dontSendNotification);
-        volumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
-        volumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
-        volumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+        volumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF001C1C));
+        volumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00E676));
+        volumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFF5F9F8));
         volumeSlider.onValueChange = [this]
         {
             updateVolumeLabel();
@@ -292,22 +293,22 @@ public:
         addAndMakeVisible (volumeSlider);
 
         volumeValue.setText ("100%", juce::dontSendNotification);
-        volumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        volumeValue.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         volumeValue.setFont (juce::Font (11.0f, juce::Font::bold));
         volumeValue.setJustificationType (juce::Justification::centredRight);
         addAndMakeVisible (volumeValue);
 
-        progressBar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (0xFF2A2A2A));
-        progressBar.setColour (juce::ProgressBar::foregroundColourId, juce::Colour (0xFFE84A1A));
+        progressBar.setColour (juce::ProgressBar::backgroundColourId, juce::Colour (0xFF001C1C));
+        progressBar.setColour (juce::ProgressBar::foregroundColourId, juce::Colour (0xFF00E676));
         addAndMakeVisible (progressBar);
 
         // Per-bank loop library list.
-        libraryLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        libraryLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         libraryLabel.setFont (juce::Font (12.0f));
         libraryLabel.setJustificationType (juce::Justification::centredLeft);
         addAndMakeVisible (libraryLabel);
 
-        styleButton (loadButton, juce::Colour (0xFF2F4F8B));
+        styleButton (loadButton, juce::Colour (0xFF001C1C));
         loadButton.setButtonText ("Load");
         loadButton.setTooltip ("Load the selected loop into the live Looper (parked; press Play to hear it)");
         loadButton.onClick = [this]
@@ -322,13 +323,14 @@ public:
         };
         addAndMakeVisible (loadButton);
 
-        styleButton (storeButton, juce::Colour (0xFF2F6B4F));
+        styleButton (storeButton, juce::Colour (0xFF00E676));
+        storeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
         storeButton.setButtonText ("Store...");
         storeButton.setTooltip ("Store the current unsaved working loop in a bank with a name");
         storeButton.onClick = [this] { if (onStoreRequested) onStoreRequested(); };
         addAndMakeVisible (storeButton);
 
-        styleButton (deleteButton, juce::Colour (0xFF5A2A2A));
+        styleButton (deleteButton, juce::Colour (0xFFD9534F));
         deleteButton.setButtonText ("Delete");
         deleteButton.setTooltip ("Delete the selected named loop from this bank");
         deleteButton.onClick = [this]
@@ -346,8 +348,8 @@ public:
         loopList.setModel (this);
         loopList.setRowHeight (22);
         loopList.setMultipleSelectionEnabled (false);
-        loopList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xFF141414));
-        loopList.setColour (juce::ListBox::outlineColourId,    juce::Colour (0xFF333333));
+        loopList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xFF021A1A));
+        loopList.setColour (juce::ListBox::outlineColourId,    juce::Colour (0xFF001C1C));
         loopList.setOutlineThickness (1);
         // Finger-friendly vertical scroller for the stored-loop library.
         if (auto* vp = loopList.getViewport())
@@ -357,9 +359,9 @@ public:
             vp->setSingleStepSizes (0, 22);
             vp->setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
             auto& sb = vp->getVerticalScrollBar();
-            sb.setColour (juce::ScrollBar::backgroundColourId, juce::Colour (0xFF141414));
-            sb.setColour (juce::ScrollBar::trackColourId,      juce::Colour (0xFF1E1E1E));
-            sb.setColour (juce::ScrollBar::thumbColourId,      juce::Colour (0xFF2F8F5F));
+            sb.setColour (juce::ScrollBar::backgroundColourId, juce::Colour (0xFF021A1A));
+            sb.setColour (juce::ScrollBar::trackColourId,      juce::Colour (0xFF001C1C));
+            sb.setColour (juce::ScrollBar::thumbColourId,      juce::Colour (0xFF00E676));
         }
         addAndMakeVisible (loopList);
 
@@ -660,12 +662,12 @@ private:
 
         if (rowIsSelected)
         {
-            g.setColour (juce::Colour (0x554A90FF));
+            g.setColour (juce::Colour (0x5500E676));
             g.fillRoundedRectangle (b.toFloat(), 2.0f);
         }
         else if (e.active)
         {
-            g.setColour (juce::Colour (0x332F6B4F));
+            g.setColour (juce::Colour (0x33001C1C));
             g.fillRoundedRectangle (b.toFloat(), 2.0f);
         }
 
@@ -675,7 +677,7 @@ private:
         if (e.bpm > 0.0)
             text += "   " + juce::String (e.bpm, 1) + " BPM";
 
-        g.setColour (e.active ? juce::Colour (0xFF00CF7F) : juce::Colour (0xFFCECECE));
+        g.setColour (e.active ? juce::Colour (0xFF00E676) : juce::Colour (0xFFF5F9F8));
         g.setFont (juce::Font (12.0f, e.active ? juce::Font::bold : juce::Font::plain));
         g.drawText (text, b.reduced (6, 0), juce::Justification::centredLeft, true);
     }

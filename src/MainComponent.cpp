@@ -459,24 +459,24 @@ MainComponent::MainComponent()
 
     // Configure buttons
     menuButton.setButtonText("Menu");
-    menuButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-    menuButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+    menuButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+    menuButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
     addAndMakeVisible(menuButton);
     menuButton.addListener(this);
 
 
 
     // Kit button — save / load bank kits (.jai files)
-    kitButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A4A6A));
-    kitButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+    kitButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+    kitButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
     addAndMakeVisible(kitButton);
     kitButton.onClick = [this] { showKitMenu(); };
 
     // Kit name display — backlit panel showing the loaded kit filename
     kitNameLabel.setFont(juce::Font(12.0f, juce::Font::bold));
     kitNameLabel.setJustificationType(juce::Justification::centred);
-    kitNameLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF101820));  // dark no-kit state
-    kitNameLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFF3A5A7A));
+    kitNameLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));  // dark no-kit state
+    kitNameLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFF5F9F8));
     kitNameLabel.setText("no kit loaded", juce::dontSendNotification);
     kitNameLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(kitNameLabel);
@@ -484,8 +484,8 @@ MainComponent::MainComponent()
     // Kit navigation buttons — step through .jai files in the same folder
     for (auto* btn : { &kitPrevButton, &kitNextButton })
     {
-        btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A3A4A));
-        btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF8AACCC));
+        btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(*btn);
     }
     kitPrevButton.onClick = [this] { navigateKit (-1); };
@@ -494,8 +494,8 @@ MainComponent::MainComponent()
     // GJM status label — right side of the GlobalControlsBar row
     gjmStatusLabel.setFont (juce::Font (11.0f, juce::Font::bold));
     gjmStatusLabel.setJustificationType (juce::Justification::centredLeft);
-    gjmStatusLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF101820));
-    gjmStatusLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFF3A5A7A));
+    gjmStatusLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF001C1C));
+    gjmStatusLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFFF5F9F8));
     gjmStatusLabel.setText ("New Session", juce::dontSendNotification);
     gjmStatusLabel.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (gjmStatusLabel);
@@ -509,8 +509,8 @@ MainComponent::MainComponent()
     };
 
     // Reset / Panic button — dark red, signals STOP/DANGER
-    resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF8B0000));
-    resetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+    resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFD9534F));
+    resetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
     addAndMakeVisible(resetButton);
     resetButton.addListener(this);
 
@@ -519,8 +519,8 @@ MainComponent::MainComponent()
     // Base tuning frequency label — draggable, default 440.0 Hz
     baseTuningLabel.setText("440.0 Hz", juce::dontSendNotification);
     baseTuningLabel.setJustificationType(juce::Justification::centred);
-    baseTuningLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFCECECE));
-    baseTuningLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+    baseTuningLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFF5F9F8));
+    baseTuningLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
     baseTuningLabel.setFont(juce::Font(14.0f));
     baseTuningLabel.setTooltip("Base tuning: A4 reference frequency. Drag up/down (Shift = coarse 1 Hz steps). Double-tap = 440 Hz");
     baseTuningLabel.onHzChanged = [this](double newHz)
@@ -566,16 +566,16 @@ MainComponent::MainComponent()
     }
 
       testToneButton.setButtonText("Test tone");
-      testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-      testToneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+      testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+      testToneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
       addAndMakeVisible(testToneButton);
       testToneButton.addListener(this);
 
     // "EXIT FULLSCREEN" floating button — only visible while in fullscreen, so
     // there is always an obvious tap target to leave it when the OS bars are
     // hidden. Styled to stand out (accent blue) from the other top-bar buttons.
-    exitFullscreenButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF1F6FEB));
-    exitFullscreenButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFFFFFFF));
+    exitFullscreenButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+    exitFullscreenButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
     exitFullscreenButton.setAlwaysOnTop (true);
     addAndMakeVisible (exitFullscreenButton);
     exitFullscreenButton.addListener (this);
@@ -588,9 +588,9 @@ MainComponent::MainComponent()
     masterVolumeKnob.setRange(0.0, 1.0, 0.01);
     masterVolumeKnob.setValue(0.7, juce::dontSendNotification);
     masterVolumeKnob.setTooltip("Master Volume. Double-tap = 50%");
-    masterVolumeKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFFCECECE));
-    masterVolumeKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
-    masterVolumeKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFF1E1E1E)); // dark indicator on light fill
+    masterVolumeKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFF021A1A));
+    masterVolumeKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF00E676));
+    masterVolumeKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFF5F9F8));
     masterVolumeKnob.setDoubleClickReturnValue(true, 0.5); // double-tap = 50% (emergency level)
     masterVolumeKnob.onValueChange = [this] {
         float v = (float)masterVolumeKnob.getValue();
@@ -607,13 +607,13 @@ MainComponent::MainComponent()
     masterVolumeLabel.setText("Master Vol", juce::dontSendNotification);
     masterVolumeLabel.setJustificationType(juce::Justification::centredRight);
     masterVolumeLabel.setFont(juce::Font(14.0f));
-    masterVolumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+    masterVolumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
     addAndMakeVisible(masterVolumeLabel);
 
     masterVolValueLabel.setText("70%", juce::dontSendNotification);
     masterVolValueLabel.setJustificationType(juce::Justification::centredLeft);
     masterVolValueLabel.setFont(juce::Font(13.0f));
-    masterVolValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+    masterVolValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
     addAndMakeVisible(masterVolValueLabel);
 
     // Restore the saved master volume (falls back to the 70% default).
@@ -633,11 +633,16 @@ MainComponent::MainComponent()
 
       // Master EQ / visualizer toggle — hides the pad grid / sample card and
       // shows the master EQ view (viz modes are selected from inside the view).
-      vizToggleButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF1a1a2e));
-      vizToggleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFe040e0));
+      vizToggleButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+      vizToggleButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+      vizToggleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
+      vizToggleButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xFF021A1A));
       vizToggleButton.setClickingTogglesState(true);
       vizToggleButton.onClick = [this]
       {
+          if (hexViewMode && vizToggleButton.getToggleState())
+              setHexViewMode (false);
+
           vizMode = vizToggleButton.getToggleState();
 
           sampleCard.setVisible(!vizMode);
@@ -661,6 +666,22 @@ MainComponent::MainComponent()
       sampleCard.setVisible(true);
       fftVisualizer.setVisible(false);
       fftVisualizer.stopVisualizer();
+
+      // Physical 16-hex pad view toggle (top bar).  The actual geometry is
+      // embedded as a compact vector table in HexPadGrid.h (no runtime SVG/STL
+      // parsing), captured from the jaiba-drum-hexa-trays Blender CAD.
+      hexViewButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+      hexViewButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+      hexViewButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+      hexViewButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
+      hexViewButton.setClickingTogglesState (true);
+      hexViewButton.setTooltip ("Switch between the rectangular pad rows and the "
+                                "real 16-pad hexagon layout");
+      hexViewButton.onClick = [this]
+      {
+          setHexViewMode (hexViewButton.getToggleState());
+      };
+      addAndMakeVisible (hexViewButton);
 
       // ── Master EQ: restore saved bands and wire the EQ editor ──────────────
       {
@@ -849,17 +870,17 @@ MainComponent::MainComponent()
       addAndMakeVisible(audioDeviceInfoLabel);
       audioDeviceInfoLabel.setJustificationType(juce::Justification::left);
       audioDeviceInfoLabel.setFont(juce::Font(12.0f));
-      audioDeviceInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF7A7A7A));
+      audioDeviceInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xA6F5F9F8));
 
       addAndMakeVisible(midiDeviceInfoLabel);
       midiDeviceInfoLabel.setJustificationType(juce::Justification::left);
       midiDeviceInfoLabel.setFont(juce::Font(12.0f));
-      midiDeviceInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF7A7A7A));
+      midiDeviceInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xA6F5F9F8));
 
       addAndMakeVisible(cpuUsageLabel);
       cpuUsageLabel.setJustificationType(juce::Justification::right);
       cpuUsageLabel.setFont(juce::Font(12.0f, juce::Font::bold));
-      cpuUsageLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
+      cpuUsageLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
     
     // Configure sliders
     lowNoteSlider.setRange(0, 127, 1);
@@ -993,7 +1014,7 @@ MainComponent::MainComponent()
     appTitleLabel.setText ("Jaiba - Sampler 1.0", juce::dontSendNotification);
     appTitleLabel.setJustificationType (juce::Justification::centred);
     appTitleLabel.setFont (juce::Font (juce::FontOptions (26.0f, juce::Font::bold)));
-    appTitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+    appTitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
     appTitleLabel.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (appTitleLabel);
 
@@ -1932,9 +1953,11 @@ void MainComponent::releaseResources()
 //==============================================================================
 void MainComponent::paint(juce::Graphics& g)
 {
-    // The whole background (including the maximised top strip) uses the current
-    // theme's background colour.
+    // Main canvas / dark surfaces use rich-black; the header/transport strip
+    // uses dark-green.
     g.fillAll(Theme::background());
+    g.setColour(Theme::card());
+    g.fillRect(0, 0, getWidth(), cardMaximized ? 44 : 90);
 
     // Line above footer (footer is 50px from bottom)
     g.setColour(Theme::outline());
@@ -1953,6 +1976,8 @@ void MainComponent::paint(juce::Graphics& g)
     g.drawRect(baseTuningLabel.getBounds(), 1);
     g.drawRect(testToneButton.getBounds(), 1);
     g.drawRect(masterVolumeKnob.getBounds(), 1);
+    if (hexViewButton.isVisible())
+        g.drawRect(hexViewButton.getBounds(), 1);
 }
 
 void MainComponent::paintOverChildren(juce::Graphics& g)
@@ -1969,16 +1994,16 @@ void MainComponent::paintOverChildren(juce::Graphics& g)
     const bool hasKit = kitNameLabel.getText() != "no kit loaded";
 
     // Outer dark bezel (just outside the label bounds — doesn't cover text)
-    g.setColour(juce::Colour(0xFF050C14));
+    g.setColour(juce::Colour(0xFF001C1C));
     g.drawRoundedRectangle(b.expanded(1.0f), 5.0f, 1.5f);
 
     // Inner top-edge highlight — simulates a backlit edge
-    g.setColour(hasKit ? juce::Colour(0x6080C8FF) : juce::Colour(0x304060A0));
+    g.setColour(hasKit ? juce::Colour(0x6000E676) : juce::Colour(0x3000E676));
     g.drawLine(b.getX() + 5.0f, b.getY() + 1.0f,
                b.getRight() - 5.0f, b.getY() + 1.0f, 1.0f);
 
     // Subtle rim glow
-    g.setColour(hasKit ? juce::Colour(0xFF1A5080) : juce::Colour(0xFF0A1828));
+    g.setColour(hasKit ? juce::Colour(0xFF001C1C) : juce::Colour(0xFF001C1C));
     g.drawRoundedRectangle(b, 4.0f, 1.0f);
 }
 
@@ -2056,6 +2081,9 @@ void MainComponent::resized()
 
         // Menu button on the left.
         menuButton.setBounds (bar.removeFromLeft (60).withSizeKeepingCentre (56, ctrlH));
+        bar.removeFromLeft (6);
+        hexViewButton.setBounds (bar.removeFromRight (84).withSizeKeepingCentre (84, ctrlH));
+        bar.removeFromRight (8);
 
         midiActivityLight.toFront (false);
         maximizeButton.toFront (false);
@@ -2100,6 +2128,10 @@ void MainComponent::resized()
         vizToggleButton.setBounds   (rightSide.removeFromLeft (72).withSizeKeepingCentre (72, 40));
         rightSide.removeFromLeft (8);
         testToneButton.setBounds    (rightSide.removeFromLeft (88).withSizeKeepingCentre (88, 46));
+
+        // Physical hex pad view toggle, in the free middle of the top bar.
+        hexViewButton.setBounds (topBar.removeFromRight (104).withSizeKeepingCentre (104, 40));
+        topBar.removeFromRight (8);
 
         // "EXIT FULLSCREEN" — centred in the top bar's free middle space, shown
         // only while fullscreen is active.
@@ -2342,12 +2374,14 @@ void MainComponent::toggleSineWave()
     {
         sineWavePhase = 0.0;
         testToneButton.setButtonText("Stop tone");
-        testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE25A00));
+        testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
+        testToneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
     }
     else
     {
         testToneButton.setButtonText("Test tone");
-        testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
+        testToneButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        testToneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
     }
     
     // TEMPORARY TEST: Trigger the light manually
@@ -3502,8 +3536,8 @@ void MainComponent::saveKitToFile (const juce::File& file)
     configManager->saveLastKitPath (file.getFullPathName());
 
     kitNameLabel.setText(file.getFileNameWithoutExtension(), juce::dontSendNotification);
-    kitNameLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF1A3050));
-    kitNameLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFB8DEFF));
+    kitNameLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
+    kitNameLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFF00E676));
     if (! quietSave)
         sampleCard.showTrimToast ("Kit saved: " + file.getFileName(), false);
 }
@@ -4081,8 +4115,8 @@ void MainComponent::loadGjmFromFile (const juce::File& file)
     gjmParsing.store (true);
 
     gjmStatusLabel.setText ("Loading session...", juce::dontSendNotification);
-    gjmStatusLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF1A1A00));
-    gjmStatusLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFFCCCC00));
+    gjmStatusLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF001C1C));
+    gjmStatusLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFF00E676));
 
     // Parse all 16 bank kit files in a single background job (sequential XML reads, ~20-80ms total).
     // When done, callAsync fires finishGjmLoad() on the message thread.
@@ -4237,10 +4271,47 @@ void MainComponent::saveGjmToFile (const juce::File& file)
 
 void MainComponent::toggleCardMaximized ()
 {
+    if (! cardMaximized && hexViewMode)
+        setHexViewMode (false);
+
     cardMaximized = ! cardMaximized;
     maximizeButton.setButtonText (cardMaximized ? "Restore" : "Max");
     resized();
     repaint();   // repaint the whole strip, not just the moved controls' dirty rects
+}
+
+void MainComponent::setHexViewMode (bool shouldShowHex)
+{
+    if (shouldShowHex && cardMaximized)
+    {
+        cardMaximized = false;
+        maximizeButton.setButtonText ("Max");
+    }
+
+    hexViewMode = shouldShowHex;
+    hexViewButton.setToggleState (hexViewMode, juce::dontSendNotification);
+    hexViewButton.setButtonText (hexViewMode ? "Row View" : "Hex View");
+
+    if (hexViewMode && vizMode)
+    {
+        vizMode = false;
+        vizToggleButton.setToggleState (false, juce::dontSendNotification);
+        fftVisualizer.setVisible (false);
+        fftVisualizer.stopVisualizer();
+    }
+
+    padGrid.setHexMode (hexViewMode);
+
+    // The physical hex layout uses the whole central area, so the card, meter
+    // and loop launcher are hidden while it is shown; the top bar, bank row and
+    // bottom controls stay available.
+    sampleCard.setVisible (! hexViewMode && ! vizMode);
+    fftVisualizer.setVisible (! hexViewMode && vizMode);
+    levelMeter.setVisible (! hexViewMode);
+    slotLauncher.setVisible (! hexViewMode);
+
+    resized();
+    repaint();
 }
 
 void MainComponent::switchGjmBank (int bankIdx)
@@ -4440,10 +4511,8 @@ void MainComponent::updateGjmUI()
         : gjmManager.gjmFile.getFileNameWithoutExtension() + (dirty ? "*" : "");
 
     kitNameLabel.setText (sessionName, juce::dontSendNotification);
-    kitNameLabel.setColour (juce::Label::backgroundColourId,
-        untitled ? juce::Colour (0xFF222222) : juce::Colour (0xFF1A3050));
-    kitNameLabel.setColour (juce::Label::textColourId,
-        untitled ? juce::Colour (0xFF888888) : juce::Colour (0xFFB8DEFF));
+    kitNameLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF00E676));
+    kitNameLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFF021A1A));
 
     // GJM status label
     juce::String statusText = "Bank " + juce::String (bank1) + " / "
@@ -4453,9 +4522,9 @@ void MainComponent::updateGjmUI()
 
     gjmStatusLabel.setText (statusText, juce::dontSendNotification);
     gjmStatusLabel.setColour (juce::Label::backgroundColourId,
-        untitled ? juce::Colour (0xFF101820) : juce::Colour (0xFF1A3050));
+        untitled ? juce::Colour (0xFF001C1C) : juce::Colour (0xFF001C1C));
     gjmStatusLabel.setColour (juce::Label::textColourId,
-        untitled ? juce::Colour (0xFF3A5A7A) : juce::Colour (0xFFB8DEFF));
+        untitled ? juce::Colour (0xA6F5F9F8) : juce::Colour (0xFF00E676));
 
     // Bank nav controls — label reads "Bank N : <kit name>" where the suffix is:
     //   • the kit's name, when this bank is backed by a named .jai kit
@@ -4804,13 +4873,6 @@ void MainComponent::showSettingsMenu()
         bufferMenu.addItem(10 + i, label);
     }
 
-    juce::PopupMenu themeMenu;
-    themeMenu.addItem (20, "Dark (default)",  true, uiTheme == UiTheme::Dark);
-    themeMenu.addItem (21, "Terminal Green",  true, uiTheme == UiTheme::Green);
-    themeMenu.addItem (22, "Terminal Amber",  true, uiTheme == UiTheme::Amber);
-    themeMenu.addItem (23, "Terminal Cyan",   true, uiTheme == UiTheme::Cyan);
-    themeMenu.addItem (24, "Terminal White",  true, uiTheme == UiTheme::White);
-
     const bool fullscreenOn = fullscreenActive_;
 
     juce::PopupMenu displayMenu;
@@ -4824,8 +4886,6 @@ void MainComponent::showSettingsMenu()
     menu.addItem(2, "MIDI Settings");
     menu.addSeparator();
     menu.addSubMenu("Buffer Size", bufferMenu);
-    menu.addSeparator();
-    menu.addSubMenu("Theme", themeMenu);
     menu.addSeparator();
     menu.addSubMenu("Display", displayMenu);
 
@@ -4841,10 +4901,6 @@ void MainComponent::showSettingsMenu()
                            else if (result == 2)
                            {
                                showMidiDeviceSettings();
-                           }
-                           else if (result >= 20 && result <= 24)
-                           {
-                               applyUiTheme ((UiTheme) (result - 20));
                            }
                            else if (result == 30)
                            {
@@ -6219,11 +6275,11 @@ void MainComponent::performPanicReset()
 {
 
     // Flash bright red for 200ms then restore dark red
-    resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFFF0000));
+    resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFD9534F));
     resetButton.repaint();
     juce::Timer::callAfterDelay(200, [this]
     {
-        resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF8B0000));
+        resetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFD9534F));
         resetButton.repaint();
     });
 
@@ -6698,11 +6754,11 @@ public:
             b.setToggleState (isSource || ! hasSample, juce::dontSendNotification);
             b.setEnabled (! isSource);
 
-            b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF3A3A3A));
+            b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
             b.setColour (juce::TextButton::buttonOnColourId,
-                         isSource ? juce::Colour (0xFF2A6A4A) : juce::Colour (0xFF2A5A8A));
-            b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
-            b.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFFFFFFFF));
+                         isSource ? juce::Colour (0xFF00E676) : juce::Colour (0xFF001C1C));
+            b.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
+            b.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF021A1A));
             if (isSource)
                 b.setTooltip ("Root pad - always included");
             addAndMakeVisible (b);
@@ -10629,7 +10685,7 @@ void MainComponent::mouseDoubleClick(const juce::MouseEvent& e)
     {
         // JUCE resets the knob value via setDoubleClickReturnValue.
         // Flash the value label briefly white to confirm the reset.
-        masterVolValueLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88FFFFFF));
+        masterVolValueLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88F5F9F8));
         masterVolValueLabel.repaint();
         juce::Timer::callAfterDelay(150, [safeThis = juce::Component::SafePointer<MainComponent>(this)]()
         {

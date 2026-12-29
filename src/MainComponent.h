@@ -16,7 +16,7 @@
 #include "MidiActivityLight.h"
 #include "LoopingSampler.h"
 #include "PadManager.h"
-#include "TrianglePadGrid.h"
+#include "PadGridView.h"
 #include "GjmManager.h"
 #include "SequencerEngine.h"
 #include "GlobalLoopColumn.h"
@@ -591,7 +591,7 @@ private:
 
     // ── Pad grid UI (Part 1 — visual only) ──────────────────
     GlobalControlsBar globalControlsBar;
-    TrianglePadGrid   padGrid;
+    PadGridView       padGrid;
     GlobalLoopColumn  globalLoopColumn;
     SlotLauncher      slotLauncher;
 
@@ -743,6 +743,11 @@ private:
     FftVisualizerView fftVisualizer;
     juce::TextButton  vizToggleButton { "EQ" };
     bool              vizMode = false;
+
+    // Physical 16-hex CAD pad view (alternative to the two rectangular rows).
+    juce::TextButton  hexViewButton { "Hex View" };
+    bool              hexViewMode = false;
+    void setHexViewMode (bool shouldShowHex);
 
     // True when the "Fullscreen (hide OS bar)" display mode is active. On Linux
     // this is driven by an X11 _NET_WM_STATE_FULLSCREEN request (JUCE's

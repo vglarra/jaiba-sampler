@@ -19,8 +19,8 @@ public:
     {
         printf("DEBUG: initialise() started\n");
         fflush(stdout);
-        
-        // No custom LookAndFeel needed - JUCE handles scrollbars automatically
+
+        juce::LookAndFeel::setDefaultLookAndFeel (&themeLaf);
         mainWindow.reset(new MainWindow(getApplicationName()));
         
         printf("DEBUG: initialise() completed\n");
@@ -32,6 +32,7 @@ public:
         printf("DEBUG: shutdown()\n");
         fflush(stdout);
         mainWindow = nullptr;
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
     
 private:
@@ -102,8 +103,8 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainWindow)
     };
     
+    JaibaLookAndFeel themeLaf;
     std::unique_ptr<MainWindow> mainWindow;
-    // No customLookAndFeel member needed
 };
 
 START_JUCE_APPLICATION(SamplerApplication)

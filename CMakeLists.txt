@@ -31,6 +31,8 @@ target_sources(JaibaSampler
         src/InputMeter.h
         src/MonitorRouting.h
         src/LiveWaveform.h
+        src/HexPadGrid.h
+        src/PadGridView.h
         src/LooperEngine.h
         src/LoopTempoEstimator.h
         src/LooperControlPanel.h

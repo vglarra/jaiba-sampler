@@ -2,9 +2,9 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// UI skins. Dark is the original grey look; the four "terminal" skins are the
-// same layout with a different phosphor colour (buttons always keep their own
-// colours — only the chrome, neutral text and waveform are recoloured).
+// The sampler now uses one unified dark-green theme.  The old UiTheme enum is
+// kept only so existing settings files and the theme menu remain readable; all
+// values resolve to the same palette.
 enum class UiTheme { Dark = 0, Green, Amber, Cyan, White };
 
 struct ThemePalette
@@ -19,7 +19,31 @@ struct Theme
 {
     static inline UiTheme current = UiTheme::Dark;
 
-    static bool isTerminal() { return current != UiTheme::Dark; }
+    // ── Strict palette tokens ────────────────────────────────────────────────
+    static juce::Colour richBlack()       { return juce::Colour (0xFF021A1A); }
+    static juce::Colour darkGreen()       { return juce::Colour (0xFF001C1C); }
+    static juce::Colour bangladGreen()    { return juce::Colour (0xFF00E676); }
+    static juce::Colour antiFlashWhite()  { return juce::Colour (0xFFF5F9F8); }
+    static juce::Colour mutedGreen (float alpha = 0.25f)
+    {
+        return bangladGreen().withAlpha (alpha);
+    }
+    static juce::Colour warningRed()      { return juce::Colour (0xFFD9534F); }
+
+    // Exclusive pad interaction states (pink/fuchsia RESERVED for pads only).
+    static juce::Colour padIdleFill()      { return darkGreen(); }
+    static juce::Colour padIdleBorder()    { return mutedGreen (0.25f); }
+    static juce::Colour padIdleText()      { return antiFlashWhite().withAlpha (0.75f); }
+    static juce::Colour padSelectedFill()  { return juce::Colour (0xFFE86CE6); }
+    static juce::Colour padSelectedBorder(){ return antiFlashWhite(); }
+    static juce::Colour padSelectedText()  { return richBlack(); }
+    static juce::Colour padHitFill()       { return juce::Colour (0xFFFF00FF); }
+    static juce::Colour padHitBorder()     { return antiFlashWhite(); }
+    static juce::Colour padHitText()       { return antiFlashWhite(); }
+    static juce::Colour padTriggeredFill() { return padHitFill(); }
+
+    // The theme is always the unified green skin.
+    static bool isTerminal() { return true; }
 
     static juce::Colour c (juce::uint32 argb) { return juce::Colour (argb); }
 
@@ -54,46 +78,13 @@ struct Theme
 
     static const ThemePalette& palette()
     {
-        // Original grey skin with the light "paper" waveform panel.
-        static const ThemePalette dark = make (
-            0xFF1E1E1E, 0xFF636363, 0xFF5A5A5A, 0xFF0E0E0E,
-            0xFFCECECE, 0xFF888888, 0xFF0A0A0A, 0xFFB8DEFF,
-            0xFFE0E0E0, 0xFFB0B0B0, 0xFFC8C8C8, 0xFFAAAAAA, 0xFF555555, 0xFFD0D0D0,
-            0xFF606060, 0xFF1A1A1A, 0xFF303030, 0xFF2A2A2A);
-
-        static const ThemePalette green = make (
-            0xFF05180C, 0xFF000000, 0xFF22A052, 0xFF03100A,
-            0xFF4DFF8A, 0xFF23B254, 0xFF0E6B30, 0xFF4DFF8A,
-            0xFF000000, 0xFF22A052, 0xFF0A2412, 0xFF2FA552, 0xFF4DFF8A, 0xFF0A2412,
-            0xFF4DFF8A, 0xFF1AC262, 0xFF4DFF8A, 0xFF2FA552);
-
-        static const ThemePalette amber = make (
-            0xFF171004, 0xFF000000, 0xFFC08A16, 0xFF100B02,
-            0xFFFFD24A, 0xFFD9A62E, 0xFF7A5A0E, 0xFFFFD24A,
-            0xFF000000, 0xFFC08A16, 0xFF241905, 0xFFE0B33A, 0xFFFFD24A, 0xFF241905,
-            0xFFFFD24A, 0xFFC08A16, 0xFFFFD24A, 0xFFE0B33A);
-
-        static const ThemePalette cyan = make (
-            0xFF03161A, 0xFF000000, 0xFF1E8C9E, 0xFF021014,
-            0xFF4DE8FF, 0xFF2FA8BC, 0xFF0C5A66, 0xFF4DE8FF,
-            0xFF000000, 0xFF1E8C9E, 0xFF062229, 0xFF3FC4D8, 0xFF4DE8FF, 0xFF062229,
-            0xFF4DE8FF, 0xFF1FA8C0, 0xFF4DE8FF, 0xFF3FC4D8);
-
-        static const ThemePalette white = make (
-            0xFF0A0A0A, 0xFF000000, 0xFF666666, 0xFF050505,
-            0xFFF5F5F5, 0xFFB0B0B0, 0xFF3A3A3A, 0xFFF5F5F5,
-            0xFF000000, 0xFF666666, 0xFF161616, 0xFFC8C8C8, 0xFFF0F0F0, 0xFF161616,
-            0xFFFFFFFF, 0xFFBFBFBF, 0xFFFFFFFF, 0xFFC8C8C8);
-
-        switch (current)
-        {
-            case UiTheme::Green: return green;
-            case UiTheme::Amber: return amber;
-            case UiTheme::Cyan:  return cyan;
-            case UiTheme::White: return white;
-            case UiTheme::Dark:
-            default:             return dark;
-        }
+        static const ThemePalette unified = make (
+            0xFF021A1A, 0xFF001C1C, 0x6600E676, 0xFF021A1A,
+            0xFFF5F9F8, 0xA6F5F9F8, 0x6600E676, 0xFF00E676,
+            0xFF021A1A, 0x6600E676, 0xFF001C1C, 0xBFF5F9F8,
+            0xFF00E676, 0xFF001C1C, 0xFF00E676, 0xFF00E676,
+            0xBFF5F9F8, 0xBFF5F9F8);
+        return unified;
     }
 
     static juce::Colour background()          { return palette().background; }
@@ -105,13 +96,8 @@ struct Theme
     static juce::Colour outline()             { return palette().outline; }
     static juce::Colour accent()              { return palette().accent; }
 
-    // "Phosphor" colour for terminal-style controls such as the sampler card's
-    // tab buttons. Terminal skins use their own accent; the Dark skin falls back
-    // to a classic green phosphor (GW-BASIC look).
-    static juce::Colour phosphor()            { return isTerminal() ? accent() : juce::Colour (0xFF33FF66); }
-
-    // Dark, phosphor-tinted fill behind inactive terminal-style controls.
-    static juce::Colour phosphorInactive()    { return isTerminal() ? outline() : juce::Colour (0xFF08150C); }
+    static juce::Colour phosphor()            { return accent(); }
+    static juce::Colour phosphorInactive()    { return darkGreen(); }
 
     static juce::Colour waveBackground()      { return palette().waveBackground; }
     static juce::Colour waveBorder()          { return palette().waveBorder; }
@@ -127,13 +113,65 @@ struct Theme
 
     static juce::Colour gridLine (bool major)
     {
-        return isTerminal() ? palette().accent.withAlpha (major ? 0.30f : 0.14f)
-                            : juce::Colour (0xFF000000).withAlpha (major ? 0.15f : 0.08f);
+        return bangladGreen().withAlpha (major ? 0.40f : 0.25f);
     }
 
     static juce::Colour tickColour (bool major)
     {
-        return isTerminal() ? palette().accent.withAlpha (major ? 0.90f : 0.45f)
-                            : juce::Colour (0xFF2A2A2A);
+        return major ? antiFlashWhite() : antiFlashWhite().withAlpha (0.50f);
+    }
+};
+
+//==============================================================================
+// Global LookAndFeel defaults so menus, dialogs, combo popups, text editors and
+// scrollbars also use the unified dark-green palette.
+//==============================================================================
+class JaibaLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    JaibaLookAndFeel()
+    {
+        setColour (juce::PopupMenu::backgroundColourId,             Theme::darkGreen());
+        setColour (juce::PopupMenu::textColourId,                   Theme::antiFlashWhite());
+        setColour (juce::PopupMenu::headerTextColourId,             Theme::antiFlashWhite());
+        setColour (juce::PopupMenu::highlightedBackgroundColourId,  Theme::bangladGreen());
+        setColour (juce::PopupMenu::highlightedTextColourId,        Theme::richBlack());
+
+        setColour (juce::AlertWindow::backgroundColourId,           Theme::darkGreen());
+        setColour (juce::AlertWindow::textColourId,                 Theme::antiFlashWhite());
+        setColour (juce::AlertWindow::outlineColourId,              Theme::mutedGreen (0.40f));
+
+        setColour (juce::TextButton::buttonColourId,                Theme::darkGreen());
+        setColour (juce::TextButton::buttonOnColourId,              Theme::bangladGreen());
+        setColour (juce::TextButton::textColourOffId,               Theme::antiFlashWhite());
+        setColour (juce::TextButton::textColourOnId,                Theme::richBlack());
+
+        setColour (juce::ComboBox::backgroundColourId,              Theme::darkGreen());
+        setColour (juce::ComboBox::textColourId,                    Theme::antiFlashWhite());
+        setColour (juce::ComboBox::outlineColourId,                 Theme::mutedGreen (0.40f));
+        setColour (juce::ComboBox::arrowColourId,                   Theme::bangladGreen());
+        setColour (juce::ComboBox::buttonColourId,                  Theme::darkGreen());
+
+        setColour (juce::ListBox::backgroundColourId,               Theme::richBlack());
+        setColour (juce::ListBox::outlineColourId,                  Theme::mutedGreen (0.40f));
+        setColour (juce::ListBox::textColourId,                     Theme::antiFlashWhite());
+
+        setColour (juce::TextEditor::backgroundColourId,            Theme::darkGreen());
+        setColour (juce::TextEditor::textColourId,                  Theme::antiFlashWhite());
+        setColour (juce::TextEditor::outlineColourId,               Theme::mutedGreen (0.40f));
+        setColour (juce::TextEditor::focusedOutlineColourId,        Theme::bangladGreen());
+        setColour (juce::TextEditor::highlightColourId,             Theme::bangladGreen().withAlpha (0.35f));
+        setColour (juce::TextEditor::highlightedTextColourId,       Theme::antiFlashWhite());
+        setColour (juce::CaretComponent::caretColourId,             Theme::antiFlashWhite());
+
+        setColour (juce::ScrollBar::backgroundColourId,             Theme::richBlack());
+        setColour (juce::ScrollBar::trackColourId,                  Theme::darkGreen());
+        setColour (juce::ScrollBar::thumbColourId,                  Theme::bangladGreen());
+
+        setColour (juce::DocumentWindow::backgroundColourId,        Theme::richBlack());
+        setColour (juce::ResizableWindow::backgroundColourId,       Theme::richBlack());
+        setColour (juce::TooltipWindow::backgroundColourId,         Theme::darkGreen());
+        setColour (juce::TooltipWindow::textColourId,               Theme::antiFlashWhite());
+        setColour (juce::TooltipWindow::outlineColourId,            Theme::mutedGreen (0.40f));
     }
 };

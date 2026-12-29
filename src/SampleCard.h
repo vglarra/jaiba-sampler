@@ -130,13 +130,13 @@ public:
     void paint(juce::Graphics& g) override
     {
         auto bounds = getLocalBounds();
-        g.fillAll(juce::Colour(0xFF0D0D0D));
+        g.fillAll(juce::Colour(0xFF021A1A));
         drawGrid(g, bounds);
         if (getSpectrumCallback) drawSpectrum(g, bounds);
         drawEQCurve(g, bounds);
         drawControlPoints(g, bounds);
         if (draggingBand >= 0) drawTooltip(g, bounds);
-        g.setColour(juce::Colour(0xFF333333));
+        g.setColour(juce::Colour(0xFF001C1C));
         g.drawRect(bounds, 1);
     }
 
@@ -397,7 +397,7 @@ private:
         const float h = (float)b.getHeight();
 
         // Vertical frequency lines
-        g.setColour(juce::Colour(0xFF555555));
+        g.setColour(juce::Colour(0x6600E676));
         const float vFreqs[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
         for (float f : vFreqs)
             g.drawVerticalLine((int)(b.getX() + freqToX(f, w)), (float)b.getY(), (float)b.getBottom());
@@ -409,18 +409,18 @@ private:
             float y = (float)(b.getY()) + gainToY(db, h);
             if (db == 0.0f)
             {
-                g.setColour(juce::Colour(0xFF777777));
+                g.setColour(juce::Colour(0xA6F5F9F8));
                 g.drawLine((float)b.getX(), y, (float)b.getRight(), y, 1.5f);
             }
             else
             {
-                g.setColour(juce::Colour(0xFF444444));
+                g.setColour(juce::Colour(0xFF001C1C));
                 g.drawHorizontalLine((int)y, (float)b.getX(), (float)b.getRight());
             }
         }
 
         // Frequency labels (bottom)
-        g.setColour(juce::Colour(0xFFBBBBBB));
+        g.setColour(juce::Colour(0xFFF5F9F8));
         g.setFont(9.0f);
         const float labelFs[]    = { 100.0f, 1000.0f, 10000.0f };
         const char* labelTexts[] = { "100",  "1k",    "10k" };
@@ -432,7 +432,7 @@ private:
         }
 
         // dB labels (left)
-        g.setColour(juce::Colour(0xFFBBBBBB));
+        g.setColour(juce::Colour(0xFFF5F9F8));
         const char* dbTexts[] = { "+12", "+6", "0", "-6", "-12" };
         for (int i = 0; i < 5; ++i)
         {
@@ -481,9 +481,9 @@ private:
         {
             fill.lineTo((float)b.getRight(), (float)b.getBottom());
             fill.closeSubPath();
-            g.setColour(juce::Colour(0x99B4142A));
+            g.setColour(juce::Colour(0x9900E676));
             g.fillPath(fill);
-            g.setColour(juce::Colour(0xFFFF2244));
+            g.setColour(juce::Colour(0xFF00E676));
             g.strokePath(stroke, juce::PathStrokeType(1.5f));
         }
     }
@@ -518,8 +518,8 @@ private:
 
         if (started)
         {
-            juce::Colour curveCol = eqEnabled ? juce::Colour(0xFFFF4466)
-                                              : juce::Colour(0xFF885566);
+            juce::Colour curveCol = eqEnabled ? juce::Colour(0xFF00E676)
+                                              : juce::Colour(0xFF00E676);
             g.setColour(curveCol);
             g.strokePath(curve, juce::PathStrokeType(2.0f));
         }
@@ -540,23 +540,24 @@ private:
             const float r = isActive ? 10.0f : 8.0f;
 
             // Shadow
-            g.setColour(juce::Colour(0x88000000));
+            g.setColour(juce::Colour(0x88021A1A));
             g.fillEllipse(cx - r - 1.0f, cy - r - 1.0f, (r + 1.0f) * 2.0f, (r + 1.0f) * 2.0f);
 
-            // Body
-            juce::Colour col = isDragging ? juce::Colour(0xFF44E8FF) : juce::Colour(0xFF00CFFF);
+            // Body — active/selected band is anti-flash-white, others bangladGreen
+            juce::Colour col = (isActive || isDragging) ? Theme::antiFlashWhite()
+                                                        : Theme::bangladGreen();
             g.setColour(col);
             g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
 
             // Active band ring — bright white outline to show which band filter mode applies to
             if (isActive && !isDragging)
             {
-                g.setColour(juce::Colour(0xCCFFFFFF));
+                g.setColour(juce::Colour(0xFF00E676));
                 g.drawEllipse(cx - r - 1.5f, cy - r - 1.5f, (r + 1.5f) * 2.0f, (r + 1.5f) * 2.0f, 1.5f);
             }
 
             // Band number
-            g.setColour(juce::Colour(0xFF000000));
+            g.setColour(juce::Colour(0xFF021A1A));
             g.setFont(9.0f);
             g.drawText(juce::String(i + 1),
                        (int)(cx - 4), (int)(cy - 5), 9, 10,
@@ -585,9 +586,9 @@ private:
         if (tx + 130.0f > (float)b.getRight())  tx = cx - 140.0f;
         if (ty < (float)b.getY())               ty = cy + 5.0f;
 
-        g.setColour(juce::Colour(0xDD000000));
+        g.setColour(juce::Colour(0xDD021A1A));
         g.fillRoundedRectangle(tx - 2.0f, ty - 2.0f, 132.0f, 16.0f, 3.0f);
-        g.setColour(juce::Colour(0xFFCECECE));
+        g.setColour(juce::Colour(0xFFF5F9F8));
         g.setFont(10.0f);
         g.drawText(text, (int)tx, (int)ty, 130, 12, juce::Justification::left);
     }
@@ -618,9 +619,9 @@ public:
     // Draw a visible box + border so the drag target is obvious.
     void paint (juce::Graphics& g) override
     {
-        g.setColour (juce::Colour (0xFF2A2A2A));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
-        g.setColour (juce::Colour (0xFF8B2500));
+        g.setColour (juce::Colour (0xFF00E676));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 3.0f, 1.5f);
         juce::Label::paint (g);
     }
@@ -712,12 +713,12 @@ public:
             juce::Rectangle<float> r (whiteW * wi, 0.0f, whiteW, b.getHeight());
             const bool hl = (highlightNote >= 0 && midi == highlightNote);
             const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
-            g.setColour (active[k] ? juce::Colour (0xFF9EC8FF)
-                                   : sel ? juce::Colour (0xFF39D353)
-                                   : hl ? juce::Colour (0xFFFFC24D) : juce::Colour (0xFFF0F0F0));
+            g.setColour (active[k] ? juce::Colour (0xFF00E676)
+                                   : sel ? juce::Colour (0xFF00E676)
+                                   : hl ? juce::Colour (0xFF00E676) : juce::Colour (0xFFF5F9F8));
             g.fillRect (r);
-            g.setColour (sel ? juce::Colour (0xFF1E7A2E)
-                        : hl ? juce::Colour (0xFFB26A00) : juce::Colour (0xFF777777));
+            g.setColour (sel ? juce::Colour (0xFF00E676)
+                        : hl ? juce::Colour (0xFF00E676) : juce::Colour (0xA6F5F9F8));
             g.drawRect (r, 1.0f);
             ++wi;
         }
@@ -734,12 +735,12 @@ public:
             juce::Rectangle<float> r (x, 0.0f, whiteW * 0.6f, blackH);
             const bool hl = (highlightNote >= 0 && midi == highlightNote);
             const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
-            g.setColour (active[k] ? juce::Colour (0xFF3A6FA8)
-                                   : sel ? juce::Colour (0xFF1E9E45)
-                                   : hl ? juce::Colour (0xFFE8940A) : juce::Colour (0xFF1A1A1A));
+            g.setColour (active[k] ? juce::Colour (0xFF00E676)
+                                   : sel ? juce::Colour (0xFF00E676)
+                                   : hl ? juce::Colour (0xFF00E676) : juce::Colour (0xFF001C1C));
             g.fillRect (r);
-            g.setColour (sel ? juce::Colour (0xFF7BF59B)
-                        : hl ? juce::Colour (0xFFFFD98A) : juce::Colour (0xFF000000));
+            g.setColour (sel ? juce::Colour (0xFF00E676)
+                        : hl ? juce::Colour (0xFF00E676) : juce::Colour (0xFF021A1A));
             g.drawRect (r, 1.0f);
         }
 
@@ -750,7 +751,7 @@ public:
             const int midi = keyMidi (k);
             if (isBlack (midi % 12)) continue;
             juce::Rectangle<float> r (whiteW * wi, 0.0f, whiteW, b.getHeight());
-            g.setColour (juce::Colour (0xFF555555));
+            g.setColour (juce::Colour (0x6600E676));
             g.drawText (noteName (midi), r.withY (b.getHeight() - 16.0f).withHeight (14.0f), juce::Justification::centred, false);
             ++wi;
         }
@@ -790,17 +791,17 @@ private:
         {
             juce::Rectangle<float> r (w * k, 0.0f, w, b.getHeight());
             const int t = quarterType (lowNote * 2 + k);
-            juce::Colour base = (t == 0) ? juce::Colour (0xFFF0F0F0)
-                              : (t == 1) ? juce::Colour (0xFF1A1A1A)
-                                         : juce::Colour (0xFF4A5A7A);
+            juce::Colour base = (t == 0) ? juce::Colour (0xFFF5F9F8)
+                              : (t == 1) ? juce::Colour (0xFF001C1C)
+                                         : juce::Colour (0xFF001C1C);
             const bool hl = (highlightNote >= 0 && keyMidi (k) == highlightNote);
             const bool sel = (selectedCents >= 0 && keyCents (k) == selectedCents);
-            g.setColour (active[k] ? juce::Colour (0xFF9EC8FF)
-                                   : sel ? juce::Colour (0xFF39D353)
-                                   : hl ? juce::Colour (0xFFFFC24D) : base);
+            g.setColour (active[k] ? juce::Colour (0xFF00E676)
+                                   : sel ? juce::Colour (0xFF00E676)
+                                   : hl ? juce::Colour (0xFF00E676) : base);
             g.fillRect (r);
-            g.setColour (sel ? juce::Colour (0xFF1E7A2E)
-                        : hl ? juce::Colour (0xFFB26A00) : juce::Colour (0xFF666666));
+            g.setColour (sel ? juce::Colour (0xFF00E676)
+                        : hl ? juce::Colour (0xFF00E676) : juce::Colour (0x6600E676));
             g.drawRect (r, 1.0f);
         }
 
@@ -809,7 +810,7 @@ private:
         {
             if (quarterType (lowNote * 2 + k) != 0) continue;
             juce::Rectangle<float> r (w * k, 0.0f, w, b.getHeight());
-            g.setColour (juce::Colour (0xFF555555));
+            g.setColour (juce::Colour (0x6600E676));
             g.drawText (noteName (keyMidi (k)), r.withY (b.getHeight() - 15.0f).withHeight (13.0f), juce::Justification::centred, false);
         }
     }
@@ -883,9 +884,10 @@ public:    SampleCard(juce::AudioFormatManager& formatManager)
     {
         // Top row buttons - font size 14px to match pitch controls
         addButton.setButtonText("+");
-        addButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        addButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFC3FF42));
-        addButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFC3FF42));
+        addButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        addButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
+        addButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        addButton.setColour(juce::TextButton::textColourOnId,  juce::Colour(0xFF021A1A));
         addButton.setConnectedEdges(juce::TextButton::ConnectedOnLeft | 
 juce::TextButton::ConnectedOnRight);
         // Use a custom LookAndFeel to make the + text bold and draw border
@@ -894,37 +896,38 @@ juce::TextButton::ConnectedOnRight);
         
         // Configure Prev button (top right)
         prevButton.setButtonText("Prev");
-        prevButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        prevButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        prevButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        prevButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(prevButton);
         
         // Configure Next button (top right)
         nextButton.setButtonText("Next");
-        nextButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        nextButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        nextButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        nextButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(nextButton);
         
         // Learn button - font size 14px
         learnButton.setButtonText("Learn");
-        learnButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        learnButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
-        learnButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFE25A00));
+        learnButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        learnButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
+        learnButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        learnButton.setColour(juce::TextButton::textColourOnId,  juce::Colour(0xFF021A1A));
         learnButton.onClick = [this] { toggleLearnMode(); };
         addAndMakeVisible(learnButton);
 
         // Track-edit banner (hidden until a sequencer track is borrowed for editing).
         trackEditLabel.setFont (juce::Font (13.0f, juce::Font::bold));
-        trackEditLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF8FC4FF));
+        trackEditLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
         trackEditLabel.setJustificationType (juce::Justification::centredLeft);
         addChildComponent (trackEditLabel);
 
-        trackEditApplyButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2F6B4F));
-        trackEditApplyButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        trackEditApplyButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF00E676));
+        trackEditApplyButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
         trackEditApplyButton.onClick = [this] { if (onTrackEditApply) onTrackEditApply(); };
         addChildComponent (trackEditApplyButton);
 
-        trackEditCancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF5A2A2A));
-        trackEditCancelButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        trackEditCancelButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+        trackEditCancelButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
         trackEditCancelButton.onClick = [this] { if (onTrackEditCancel) onTrackEditCancel(); };
         addChildComponent (trackEditCancelButton);
         
@@ -996,7 +999,7 @@ juce::TextButton::ConnectedOnRight);
         // Footer zoom readout (time zoom · amplitude zoom)
         zoomInfoLabel.setJustificationType (juce::Justification::centredLeft);
         zoomInfoLabel.setFont (juce::Font (11.0f, juce::Font::bold));
-        zoomInfoLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        zoomInfoLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         zoomInfoLabel.setText ("Zoom 100%  \u00B7  Amp 100%", juce::dontSendNotification);
         addAndMakeVisible (zoomInfoLabel);
 
@@ -1015,27 +1018,27 @@ juce::TextButton::ConnectedOnRight);
         emptyStateLabel.setText("No sample loaded\nUse Prev / Next to browse",
                                  juce::dontSendNotification);
         emptyStateLabel.setJustificationType(juce::Justification::centred);
-        emptyStateLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFF888888));
-        emptyStateLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF2A2A2A));
+        emptyStateLabel.setColour(juce::Label::textColourId,       juce::Colour(0xA6F5F9F8));
+        emptyStateLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
         emptyStateLabel.setFont(juce::Font(14.0f));
         emptyStateLabel.setVisible(false);
         addAndMakeVisible(emptyStateLabel);
 
         // Set up fixed info labels
         topInfoLabel.setJustificationType(juce::Justification::centred);
-        topInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+        topInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         topInfoLabel.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
         addAndMakeVisible(topInfoLabel);
         
         bottomInfoLabel.setJustificationType(juce::Justification::centred);
-        bottomInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFD4A017));
+        bottomInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         bottomInfoLabel.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
         addAndMakeVisible(bottomInfoLabel);
         
         // MIDI Note display - font size 14px (reduced from 16px)
         midiNoteLabel.setJustificationType(juce::Justification::centred);
-        midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFE25A00));
-        midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+        midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
+        midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
         midiNoteLabel.setTooltip("MIDI trigger note — double-click to disable");
         midiNoteLabel.addMouseListener(this, false);
         updateMidiNoteDisplay();
@@ -1043,39 +1046,39 @@ juce::TextButton::ConnectedOnRight);
         
         // MIDI Channel controls - font size 14px
         channelDownButton.setButtonText("-");
-        channelDownButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        channelDownButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        channelDownButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        channelDownButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         channelDownButton.onClick = [this] { adjustMidiChannel(-1); };
         channelDownButton.setTooltip("Previous MIDI channel");
         addAndMakeVisible(channelDownButton);
         
         midiChannelLabel.setJustificationType(juce::Justification::centred);
-        midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
-        midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+        midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
+        midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
         midiChannelLabel.setTooltip("MIDI channel — double-click to disable");
         midiChannelLabel.addMouseListener(this, false);
         updateMidiChannelDisplay();
         addAndMakeVisible(midiChannelLabel);
         
         channelUpButton.setButtonText("+");
-        channelUpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        channelUpButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        channelUpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        channelUpButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         channelUpButton.onClick = [this] { adjustMidiChannel(1); };
         channelUpButton.setTooltip("Next MIDI channel");
         addAndMakeVisible(channelUpButton);
         
         // Pitch adjustment controls - keep font size 14px (already correct)
         pitchDownButton.setButtonText("Down");
-        pitchDownButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        pitchDownButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        pitchDownButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        pitchDownButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         // onClick fires on mouseUp — only handle if mouseDown didn't already fire the step.
         pitchDownButton.onClick = [this] { if (!pitchRepeatTimer.suppressNextClick()) adjustPitchDown(); };
         pitchDownButton.setTooltip("Lower pitch (longer duration) — hold for continuous change");
         addAndMakeVisible(pitchDownButton);
         
         pitchLabel.setJustificationType(juce::Justification::centred);
-        pitchLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF8CBCDC));
-        pitchLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+        pitchLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
+        pitchLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
         pitchLabel.setTooltip("Drag up/down to change pitch (5px = 1 semitone).\nDouble-click to return to the current centre (tuned note, or natural sample).");
         updatePitchDisplay(pitchOffset);
         addAndMakeVisible(pitchLabel);
@@ -1102,8 +1105,8 @@ juce::TextButton::ConnectedOnRight);
         };
         
         pitchUpButton.setButtonText("Up");
-        pitchUpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A4A4A));
-        pitchUpButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        pitchUpButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+        pitchUpButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         // onClick fires on mouseUp — only handle if mouseDown didn't already fire the step.
         pitchUpButton.onClick = [this] { if (!pitchRepeatTimer.suppressNextClick()) adjustPitchUp(); };
         pitchUpButton.setTooltip("Higher pitch (shorter duration) — hold for continuous change");
@@ -1115,8 +1118,8 @@ juce::TextButton::ConnectedOnRight);
         pitchRepeatTimer.attachToButtons(pitchUpButton, pitchDownButton);
 
         // Pitch step cycling button — cycles through step sizes: 100¢ / 50¢ / 25¢ / 33¢
-        pitchStepButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFD4A017));
-        pitchStepButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF111111));
+        pitchStepButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+        pitchStepButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         pitchStepButton.setTooltip("Pitch step size: click to cycle (100=semitone, 50=quarter-tone, 25=eighth-tone, 33=third-tone)");
         pitchStepButton.onClick = [this]
         {
@@ -1136,13 +1139,13 @@ juce::TextButton::ConnectedOnRight);
         pitchStepLabel.setText("Step", juce::dontSendNotification);
         pitchStepLabel.setJustificationType(juce::Justification::centred);
         pitchStepLabel.setFont(juce::Font(10.0f));
-        pitchStepLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFD4A017));
+        pitchStepLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         addAndMakeVisible(pitchStepLabel);
 
         stepDescriptionLabel.setText("Western semitone", juce::dontSendNotification);
         stepDescriptionLabel.setJustificationType(juce::Justification::centredRight);
         stepDescriptionLabel.setFont(juce::Font(11.0f));
-        stepDescriptionLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        stepDescriptionLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(stepDescriptionLabel);
 
         // Volume knob — neutral gray, same compact style as Master Vol
@@ -1153,9 +1156,9 @@ juce::TextButton::ConnectedOnRight);
         volumeKnob.setRange(0.0, 1.0, 0.01);
         volumeKnob.setValue(1.0, juce::dontSendNotification);
         volumeKnob.setTooltip("Volume (drag)");
-        volumeKnob.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF2A2A2A));
-        volumeKnob.setColour(juce::Slider::trackColourId,      juce::Colour(0xFFCECECE));
-        volumeKnob.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFF0F0F0));
+        volumeKnob.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+        volumeKnob.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00E676));
+        volumeKnob.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFF5F9F8));
         volumeKnob.setDoubleClickReturnValue(true, 1.0); // double-click resets to 100%
         volumeKnob.onValueChange = [this] {
             float v = (float)volumeKnob.getValue();
@@ -1171,13 +1174,13 @@ juce::TextButton::ConnectedOnRight);
         volumeLabel.setText("Vol", juce::dontSendNotification);
         volumeLabel.setJustificationType(juce::Justification::centredRight);
         volumeLabel.setFont(juce::Font(11.0f));
-        volumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        volumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(volumeLabel);
 
         volValueLabel.setText("100%", juce::dontSendNotification);
         volValueLabel.setJustificationType(juce::Justification::centredLeft);
         volValueLabel.setFont(juce::Font(10.0f));
-        volValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        volValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(volValueLabel);
 
         // Start point knob — deep red matching the start marker (#CC0000), white indicator
@@ -1187,9 +1190,9 @@ juce::TextButton::ConnectedOnRight);
         startKnob.setRange(0.0, 1.0, 0.001);
         startKnob.setValue(0.0, juce::dontSendNotification);
         startKnob.setTooltip("Start point (drag to set sample start)");
-        startKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFFCC0000)); // matches start marker
-        startKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
-        startKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFFFFFFF)); // white indicator on red
+        startKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFF001C1C));
+        startKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFFF5F9F8));
+        startKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFF5F9F8));
         startKnob.onValueChange = [this] {
             double seconds = startKnob.getValue() * originalDuration;
             seconds = applyGridSnap(seconds, true);
@@ -1206,7 +1209,7 @@ juce::TextButton::ConnectedOnRight);
         startKnobLabel.setText("Start", juce::dontSendNotification);
         startKnobLabel.setJustificationType(juce::Justification::centredRight);
         startKnobLabel.setFont(juce::Font(11.0f));
-        startKnobLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        startKnobLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(startKnobLabel);
 
         // Wire start marker drag → knob + listeners
@@ -1229,9 +1232,9 @@ juce::TextButton::ConnectedOnRight);
         endKnob.setRange(0.0, 1.0, 0.001);
         endKnob.setValue(1.0, juce::dontSendNotification);
         endKnob.setTooltip("End point (drag to set sample end)");
-        endKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFF00AACC)); // matches end marker
-        endKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
-        endKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFFFFFFF)); // white indicator on cyan
+        endKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xFF001C1C));
+        endKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF00E676));
+        endKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xFF00E676));
         endKnob.onValueChange = [this] {
             double seconds = endKnob.getValue() * originalDuration;
             seconds = applyGridSnap(seconds, false);
@@ -1248,7 +1251,7 @@ juce::TextButton::ConnectedOnRight);
         endKnobLabel.setText("End", juce::dontSendNotification);
         endKnobLabel.setJustificationType(juce::Justification::centredRight);
         endKnobLabel.setFont(juce::Font(11.0f));
-        endKnobLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        endKnobLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(endKnobLabel);
 
         // Wire end marker drag → knob + listeners
@@ -1314,10 +1317,10 @@ juce::TextButton::ConnectedOnRight);
         loopButton.setButtonText("Loop");
         loopButton.setClickingTogglesState(true);
         loopButton.setToggleState(false, juce::dontSendNotification);
-        loopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-        loopButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00FF88));
-        loopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
-        loopButton.setColour(juce::TextButton::textColourOnId,  juce::Colour(0xFF111111));
+        loopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        loopButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        loopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
+        loopButton.setColour(juce::TextButton::textColourOnId,  juce::Colour(0xFF021A1A));
         loopButton.onClick = [this] {
             bool isOn = loopButton.getToggleState();
             if (waveformComponent != nullptr)
@@ -1352,8 +1355,8 @@ juce::TextButton::ConnectedOnRight);
                 loopWasOnBeforeFreeze = false;
 
                 // Flash white, then restore OFF style after 200 ms
-                freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFFFFFFF));
-                freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF000000));
+                freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFF5F9F8));
+                freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
                 juce::Timer::callAfterDelay(200, [this] { applyFreezeButtonStyle(false); });
 
                 // Turn loop off
@@ -1375,10 +1378,10 @@ juce::TextButton::ConnectedOnRight);
         // One Shot button — plays sample fully through regardless of note duration
         oneShotButton.setClickingTogglesState(true);
         oneShotButton.setToggleState(false, juce::dontSendNotification);
-        oneShotButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        oneShotButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFFFB300)); // warm amber
-        oneShotButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        oneShotButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        oneShotButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        oneShotButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // warm amber
+        oneShotButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        oneShotButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         oneShotButton.setTooltip("One Shot: sample plays fully through regardless of note length. Overrides Loop.");
         oneShotButton.onClick = [this] {
             oneShotEnabled = oneShotButton.getToggleState();
@@ -1389,10 +1392,10 @@ juce::TextButton::ConnectedOnRight);
         // Reverse playback button — plays sample backwards from End to Start
         reverseButton.setClickingTogglesState(true);
         reverseButton.setToggleState(false, juce::dontSendNotification);
-        reverseButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        reverseButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFFF6600)); // bright orange
-        reverseButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        reverseButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        reverseButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        reverseButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // bright orange
+        reverseButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        reverseButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         reverseButton.setTooltip("Reverse: play sample backwards from End to Start");
         reverseButton.onClick = [this] {
             reverseEnabledState = reverseButton.getToggleState();
@@ -1409,10 +1412,10 @@ juce::TextButton::ConnectedOnRight);
         // Bounce (ping-pong) playback button — mutually exclusive with Rev
         bounceButton.setClickingTogglesState(true);
         bounceButton.setToggleState(false, juce::dontSendNotification);
-        bounceButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        bounceButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFCC44FF)); // bright purple
-        bounceButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        bounceButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        bounceButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        bounceButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // bright purple
+        bounceButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        bounceButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         bounceButton.setTooltip("Bounce: ping-pong loop between Start and End markers (requires Loop)");
         bounceButton.onClick = [this] {
             bounceEnabledState = bounceButton.getToggleState();
@@ -1439,10 +1442,10 @@ juce::TextButton::ConnectedOnRight);
         // Velocity of the triggering note scales the loop volume.
         mnFreezeButton.setClickingTogglesState(true);
         mnFreezeButton.setToggleState(false, juce::dontSendNotification);
-        mnFreezeButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        mnFreezeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00CFFF)); // ice blue — matches freeze active dot
-        mnFreezeButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        mnFreezeButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        mnFreezeButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        mnFreezeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // ice blue — matches freeze active dot
+        mnFreezeButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        mnFreezeButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         mnFreezeButton.setTooltip("MIDI Note Freeze: next incoming MIDI note toggles this pad's freeze loop on/off. Note velocity sets loop volume.");
         mnFreezeButton.onClick = [this] {
             mnFreezeEnabled = mnFreezeButton.getToggleState();
@@ -1451,8 +1454,8 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(mnFreezeButton);
 
         // Choke group — cycle 0 (none) .. 16.  Pads in the same group cut each other.
-        chokeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-        chokeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        chokeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        chokeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         chokeButton.setTooltip("Choke group: pads in the same group cut each other (open/closed hat). Cycles 0-16.");
         chokeButton.onClick = [this]
         {
@@ -1463,8 +1466,8 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible (chokeButton);
 
         // Trim button — orange-red to indicate a new-file-creating (irreversible) action
-        trimButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFE84A1A));
-        trimButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        trimButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+        trimButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         trimButton.setTooltip("Write a new WAV file containing only the audio between the Start and End markers");
         trimButton.onClick = [this] {
             if (onTrimRequested)
@@ -1473,8 +1476,8 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(trimButton);
 
         // Slice button — splits the current sample across pads at its transients.
-        sliceButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A6A4A));
-        sliceButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        sliceButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+        sliceButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         sliceButton.setTooltip("Slice this sample across pads at its detected transients");
         sliceButton.onClick = [this] {
             if (onSliceRequested)
@@ -1483,8 +1486,8 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(sliceButton);
 
         // Scale button — throws a musical scale across the 16 pads from this sample.
-        scaleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A4A6A));
-        scaleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        scaleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        scaleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         scaleButton.setTooltip("Throw a scale across pads from this pad's sample (tuned or natural). Choose scale type and how many pads to fill.");
         scaleButton.onClick = [this] {
             if (onScaleRequested)
@@ -1493,8 +1496,8 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(scaleButton);
 
         // Shuffle button — randomises all 16 pad positions (with confirmation).
-        shuffleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A2A5A));
-        shuffleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        shuffleButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        shuffleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         shuffleButton.setTooltip("Randomly shuffle all 16 pads into a new order (asks before shuffling)");
         shuffleButton.onClick = [this] {
             if (onShuffleRequested)
@@ -1504,8 +1507,8 @@ juce::TextButton::ConnectedOnRight);
 
         // Slice/scale reset — restores the source pad to the full sample and clears
         // the other sliced/scaled pads, so a different pad can become the root.
-        sliceResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A4A2A));
-        sliceResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        sliceResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFD9534F));
+        sliceResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         sliceResetButton.setTooltip("Reset the spread: restore the source pad and clear the other sliced/scaled pads");
         sliceResetButton.onClick = [this] {
             if (onSliceResetRequested)
@@ -1516,10 +1519,10 @@ juce::TextButton::ConnectedOnRight);
         // Keys toggle — chromatic keyboard mode for the current pad's sample.
         keysButton.setClickingTogglesState(true);
         keysButton.setToggleState(false, juce::dontSendNotification);
-        keysButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        keysButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF7B68EE));
-        keysButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        keysButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        keysButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        keysButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        keysButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        keysButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         keysButton.setTooltip("Chromatic keyboard: play this pad's sample across a 2-octave keyboard");
         keysButton.onClick = [this]
         {
@@ -1565,14 +1568,14 @@ juce::TextButton::ConnectedOnRight);
         {
             b.setClickingTogglesState(true);
             b.setToggleState(false, juce::dontSendNotification);
-            b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+            b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
             b.setColour(juce::TextButton::buttonOnColourId, on);
-            b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-            b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+            b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         };
-        styleKeysMode(keysPlayButton,  juce::Colour(0xFF00C060));
-        styleKeysMode(keysPitchButton, juce::Colour(0xFFFFB300));
-        styleKeysMode(keysQuarterButton, juce::Colour(0xFF7B68EE));
+        styleKeysMode(keysPlayButton,  juce::Colour(0xFF00E676));
+        styleKeysMode(keysPitchButton, juce::Colour(0xFF00E676));
+        styleKeysMode(keysQuarterButton, juce::Colour(0xFF00E676));
         keysPlayButton.setToggleState(true, juce::dontSendNotification);   // default = play
         keysPlayButton.setTooltip("Play mode: tapping keys performs the sample");
         keysPitchButton.setTooltip("Pitch mode: tapping a key re-pitches the sample to that note");
@@ -1593,8 +1596,8 @@ juce::TextButton::ConnectedOnRight);
         };
 
         // Octave navigation.
-        styleKeysMode(keysOctDownButton, juce::Colour(0xFF4A6A4A));
-        styleKeysMode(keysOctUpButton,   juce::Colour(0xFF4A6A4A));
+        styleKeysMode(keysOctDownButton, juce::Colour(0xFF00E676));
+        styleKeysMode(keysOctUpButton,   juce::Colour(0xFF00E676));
         keysOctDownButton.setTooltip("Shift the keyboard down one octave");
         keysOctUpButton.setTooltip("Shift the keyboard up one octave");
         keysOctDownButton.onClick = [this] { keyboard.nudgeOctave (-1); };
@@ -1609,7 +1612,7 @@ juce::TextButton::ConnectedOnRight);
         // Toast label — overlays footer with brief confirmation/error messages (auto-hides after 2s)
         toastLabel.setJustificationType(juce::Justification::centred);
         toastLabel.setFont(juce::Font(11.0f));
-        toastLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFFFFFFF));
+        toastLabel.setColour(juce::Label::textColourId,       juce::Colour(0xFFF5F9F8));
         toastLabel.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
         toastLabel.setVisible(false);
         addAndMakeVisible(toastLabel);
@@ -1617,10 +1620,10 @@ juce::TextButton::ConnectedOnRight);
         // Grid snap toggle — snaps markers to nearest grid division
         gridSnapButton.setClickingTogglesState(true);
         gridSnapButton.setToggleState(false, juce::dontSendNotification);
-        gridSnapButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        gridSnapButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFAAFF00));
-        gridSnapButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        gridSnapButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        gridSnapButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        gridSnapButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        gridSnapButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        gridSnapButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         gridSnapButton.setTooltip("Snap markers to grid time divisions");
         gridSnapButton.onClick = [this]
         {
@@ -1647,8 +1650,8 @@ juce::TextButton::ConnectedOnRight);
 
         // Tune button — auto pitch detection
         tuneButton.setButtonText("Tune");
-        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         tuneButton.setTooltip("Detect fundamental pitch and auto-tune.\nTap again (when tuned) to reset to the natural file sound.");
         tuneButton.onClick = [this] { startTuneOrReset(); };
         addAndMakeVisible(tuneButton);
@@ -1656,18 +1659,14 @@ juce::TextButton::ConnectedOnRight);
         // Transient detection toggle — enables/disables the whole transient subsystem
         detectionToggleButton.setClickingTogglesState(true);
         detectionToggleButton.setToggleState(true, juce::dontSendNotification);
-        detectionToggleButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF8B2500)); // dark red = active
-        detectionToggleButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF8B2500));
-        detectionToggleButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFFFFFFF));
-        detectionToggleButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFFFFFFFF));
+        detectionToggleButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        detectionToggleButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        detectionToggleButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        detectionToggleButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         detectionToggleButton.setTooltip("Enable / disable transient detection");
         detectionToggleButton.onClick = [this]
         {
             transientDetectionEnabled = detectionToggleButton.getToggleState();
-            detectionToggleButton.setColour(juce::TextButton::buttonColourId,
-                transientDetectionEnabled ? juce::Colour(0xFF8B2500) : juce::Colour(0xFF4A4A4A));
-            detectionToggleButton.setColour(juce::TextButton::textColourOffId,
-                transientDetectionEnabled ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF7A7A7A));
             updateTransientControlsState();
             // FIX 3: notify MainComponent so it can save to disk
             listeners.call([this](Listener& l) { l.transientDetectionEnabledChanged(transientDetectionEnabled); });
@@ -1675,27 +1674,27 @@ juce::TextButton::ConnectedOnRight);
         addAndMakeVisible(detectionToggleButton);
 
         // Transient snap buttons — snap start marker to nearest transient (orange-red)
-        prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE84A1A));
-        prevTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
+        prevTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         prevTransientButton.setTooltip("Snap start to previous transient");
         prevTransientButton.onClick = [this] { snapToPrevTransient(); };
         addAndMakeVisible(prevTransientButton);
 
-        nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE84A1A));
-        nextTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
+        nextTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         nextTransientButton.setTooltip("Snap start to next transient");
         nextTransientButton.onClick = [this] { snapToNextTransient(); };
         addAndMakeVisible(nextTransientButton);
 
         // End marker transient snap buttons (cyan-blue)
-        prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00B4D8));
-        prevEndTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
+        prevEndTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         prevEndTransientButton.setTooltip("Snap end to previous transient");
         prevEndTransientButton.onClick = [this] { snapEndToPrevTransient(); };
         addAndMakeVisible(prevEndTransientButton);
 
-        nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00B4D8));
-        nextEndTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+        nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
+        nextEndTransientButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         nextEndTransientButton.setTooltip("Snap end to next transient");
         nextEndTransientButton.onClick = [this] { snapEndToNextTransient(); };
         addAndMakeVisible(nextEndTransientButton);
@@ -1703,7 +1702,7 @@ juce::TextButton::ConnectedOnRight);
         // Sensitivity — drag label (1.5–10×), controls transient detection threshold
         sensDragLabel.setJustificationType(juce::Justification::centredLeft);
         sensDragLabel.setFont(juce::Font(11.0f, juce::Font::bold));
-        sensDragLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        sensDragLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         sensDragLabel.setTooltip("Transient sensitivity: drag up/down (low=many transients, high=only strong hits). Double-tap = 4.0x");
         sensDragLabel.setSens(transientThreshold);
         sensDragLabel.onSensDragged = [this](double v) {
@@ -1719,7 +1718,7 @@ juce::TextButton::ConnectedOnRight);
         transientCountLabel.setText("T: 0", juce::dontSendNotification);
         transientCountLabel.setJustificationType(juce::Justification::centred);
         transientCountLabel.setFont(juce::Font(10.0f));
-        transientCountLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        transientCountLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         addAndMakeVisible(transientCountLabel);
 
         // ===== TAB BAR =====
@@ -1826,8 +1825,8 @@ juce::TextButton::ConnectedOnRight);
         // specific (small) tab button.
         for (auto* nav : { &tabPrevButton, &tabNextButton })
         {
-            nav->setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF333333));
-            nav->setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCCCCCC));
+            nav->setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+            nav->setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
             addAndMakeVisible(*nav);
         }
         tabPrevButton.onClick = [this] { changeControlsPage(-1); };
@@ -1926,17 +1925,17 @@ juce::TextButton::ConnectedOnRight);
         eqPlaceholderLabel.setText("Coming soon", juce::dontSendNotification);
         eqPlaceholderLabel.setJustificationType(juce::Justification::centred);
         eqPlaceholderLabel.setFont(juce::Font(16.0f, juce::Font::italic));
-        eqPlaceholderLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF888888));
+        eqPlaceholderLabel.setColour(juce::Label::textColourId, juce::Colour(0xA6F5F9F8));
         addAndMakeVisible(eqPlaceholderLabel);
         eqPlaceholderLabel.setVisible(false);
 
         // ===== ADSR CONTROLS =====
         adsrEnableButton.setClickingTogglesState(true);
         adsrEnableButton.setToggleState(false, juce::dontSendNotification);
-        adsrEnableButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        adsrEnableButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFCC00A0)); // fuchsia ON
-        adsrEnableButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        adsrEnableButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFFFFFFFF));
+        adsrEnableButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        adsrEnableButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // fuchsia ON
+        adsrEnableButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        adsrEnableButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         adsrEnableButton.setTooltip("Enable / disable ADSR envelope shaping");
         adsrEnableButton.onClick = [this]
         {
@@ -1958,9 +1957,9 @@ juce::TextButton::ConnectedOnRight);
             knob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             knob.setRange(rangeMin, rangeMax, 1.0);
             knob.setValue(defaultVal, juce::dontSendNotification);
-            knob.setColour(juce::Slider::rotarySliderFillColourId,    juce::Colour(0xFFBB0090)); // fuchsia knob
-            knob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
-            knob.setColour(juce::Slider::thumbColourId,               juce::Colour(0xFFFFFFFF));
+            knob.setColour(juce::Slider::rotarySliderFillColourId,    juce::Colour(0xFF001C1C));
+            knob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF00E676));
+            knob.setColour(juce::Slider::thumbColourId,               juce::Colour(0xFFF5F9F8));
             knob.setTooltip(tooltip);
             addAndMakeVisible(knob);
             knob.setVisible(false);
@@ -1970,7 +1969,7 @@ juce::TextButton::ConnectedOnRight);
             lbl.setText(text, juce::dontSendNotification);
             lbl.setJustificationType(juce::Justification::centred);
             lbl.setFont(juce::Font(11.0f));
-            lbl.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+            lbl.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             addAndMakeVisible(lbl);
             lbl.setVisible(false);
         };
@@ -1979,7 +1978,7 @@ juce::TextButton::ConnectedOnRight);
             lbl.setText(text, juce::dontSendNotification);
             lbl.setJustificationType(juce::Justification::centred);
             lbl.setFont(juce::Font(10.0f));
-            lbl.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            lbl.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             addAndMakeVisible(lbl);
             lbl.setVisible(false);
         };
@@ -2053,22 +2052,22 @@ juce::TextButton::ConnectedOnRight);
         // Configure sample name label (bottom left)
         sampleNameLabel.setJustificationType(juce::Justification::centredLeft);
         sampleNameLabel.setFont(juce::Font(11.0f, juce::Font::bold));  // Matches pitch indicator
-        sampleNameLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF8CBCDC));
+        sampleNameLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         addAndMakeVisible(sampleNameLabel);
 
         // Configure duration label (bottom right)
         durationLabel.setJustificationType(juce::Justification::centredRight);
         durationLabel.setFont(juce::Font(11.0f, juce::Font::bold));  // Matches other indicators
-        durationLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
+        durationLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         addAndMakeVisible(durationLabel);
 
         // ===== EQ CONTROLS =====
         eqEnableButton.setClickingTogglesState(true);
         eqEnableButton.setToggleState(false, juce::dontSendNotification);
-        eqEnableButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        eqEnableButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00CFFF)); // ice-blue ON
-        eqEnableButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        eqEnableButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        eqEnableButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        eqEnableButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676)); // ice-blue ON
+        eqEnableButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        eqEnableButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         eqEnableButton.setTooltip("Enable / bypass the 3-band parametric EQ");
         eqEnableButton.onClick = [this]
         {
@@ -2103,8 +2102,8 @@ juce::TextButton::ConnectedOnRight);
         eqDisplay->setVisible(false);
 
         // Filter mode selector — cycles through 6 filter types for the active EQ band
-        filterModeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF333355));
-        filterModeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        filterModeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+        filterModeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
         filterModeButton.onClick = [this]
         {
             const int band = (eqDisplay != nullptr) ? eqDisplay->getActiveBand() : -1;
@@ -2124,8 +2123,8 @@ juce::TextButton::ConnectedOnRight);
         filterModeButton.setVisible(false);
 
         // EQ Reset button — resets all bands to flat defaults, leaves EQ on/off and Norm unchanged.
-        eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-        eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFD9534F));
+        eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         eqResetButton.setTooltip("Reset all EQ bands to flat defaults (100/500/8000 Hz, 0dB, Bell)");
         eqResetButton.onClick = [this]
         {
@@ -2160,12 +2159,12 @@ juce::TextButton::ConnectedOnRight);
             const juce::int64 tDone = juce::Time::getMillisecondCounter();
 
             // Brief white flash to confirm reset was applied.
-            eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colours::white);
-            eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+            eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFF5F9F8));
+            eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
             juce::Timer::callAfterDelay(150, [this]
             {
-                eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-                eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+                eqResetButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFD9534F));
+                eqResetButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             });
         };
         addAndMakeVisible(eqResetButton);
@@ -2177,9 +2176,9 @@ juce::TextButton::ConnectedOnRight);
         eqGainKnob.setRange(0.0, 2.0, 0.01);
         eqGainKnob.setValue(1.0, juce::dontSendNotification);
         eqGainKnob.setLookAndFeel(&compactKnobLaf);
-        eqGainKnob.setColour(juce::Slider::rotarySliderFillColourId,    juce::Colour(0xFF00C060));
-        eqGainKnob.setColour(juce::Slider::thumbColourId,               juce::Colour(0xFF111111));
-        eqGainKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF0A0A0A));
+        eqGainKnob.setColour(juce::Slider::rotarySliderFillColourId,    juce::Colour(0xFF001C1C));
+        eqGainKnob.setColour(juce::Slider::thumbColourId,               juce::Colour(0xFFF5F9F8));
+        eqGainKnob.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xFF00E676));
         eqGainKnob.setTooltip("Pad gain — 0.0 = silent, 1.0 = unity (+0 dB), 2.0 = +6 dB");
         eqGainKnob.onValueChange = [this]
         {
@@ -2192,7 +2191,7 @@ juce::TextButton::ConnectedOnRight);
 
         eqGainLabel.setText("Gain", juce::dontSendNotification);
         eqGainLabel.setFont(juce::Font(11.0f));
-        eqGainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        eqGainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         eqGainLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(eqGainLabel);
         eqGainLabel.setVisible(false);
@@ -2202,7 +2201,9 @@ juce::TextButton::ConnectedOnRight);
         panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         panSlider.setRange(-1.0, 1.0, 0.01);
         panSlider.setValue(0.0, juce::dontSendNotification);
-        panSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xFF3A3A3A));
+        panSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+        panSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xFF00E676));
+        panSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xFFF5F9F8));
         panSlider.setTooltip("Stereo balance: -1 = hard left, 0 = centre, +1 = hard right");
         panSlider.onValueChange = [this]
         {
@@ -2213,7 +2214,7 @@ juce::TextButton::ConnectedOnRight);
 
         panLabel.setText("Pan", juce::dontSendNotification);
         panLabel.setFont(juce::Font(10.0f));
-        panLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+        panLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         panLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(panLabel);
         panLabel.setVisible(false);
@@ -2224,26 +2225,28 @@ juce::TextButton::ConnectedOnRight);
             {
                 b.setClickingTogglesState(true);
                 b.setToggleState(false, juce::dontSendNotification);
-                b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
+                b.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
                 b.setColour(juce::TextButton::buttonOnColourId, on);
-                b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-                b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+                b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+                b.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
             };
             auto styleSlider = [](juce::Slider& s)
             {
                 s.setSliderStyle(juce::Slider::LinearHorizontal);
                 s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-                s.setColour(juce::Slider::trackColourId, juce::Colour(0xFF3A3A3A));
+                s.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+                s.setColour(juce::Slider::trackColourId, juce::Colour(0xFF00E676));
+                s.setColour(juce::Slider::thumbColourId, juce::Colour(0xFF00E676));
             };
             auto styleLabel = [](juce::Label& l)
             {
                 l.setFont(juce::Font(10.0f));
-                l.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+                l.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
                 l.setJustificationType(juce::Justification::centred);
             };
 
-            styleToggle(fxDelayButton,  juce::Colour(0xFFFF8C00));  // orange
-            styleToggle(fxReverbButton, juce::Colour(0xFF7B68EE));  // violet
+            styleToggle(fxDelayButton,  juce::Colour(0xFF00E676));  // orange
+            styleToggle(fxReverbButton, juce::Colour(0xFF00E676));  // violet
             styleSlider(fxDelayTimeSlider);
             styleSlider(fxDelayMixSlider);
             styleSlider(fxReverbSizeSlider);
@@ -2307,8 +2310,8 @@ juce::TextButton::ConnectedOnRight);
         auto setupNormTargetBtn = [](juce::TextButton& btn)
         {
             btn.setClickingTogglesState(false);
-            btn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-            btn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            btn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            btn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         };
         setupNormTargetBtn(normTargetMinus12Button);
         setupNormTargetBtn(normTargetMinus6Button);
@@ -2323,10 +2326,10 @@ juce::TextButton::ConnectedOnRight);
 
         normButton.setClickingTogglesState(true);
         normButton.setToggleState(false, juce::dontSendNotification);
-        normButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-        normButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00FF88));
-        normButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-        normButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+        normButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+        normButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+        normButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+        normButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
         normButton.onClick = [this]
         {
             normEnabled = normButton.getToggleState();
@@ -2338,7 +2341,7 @@ juce::TextButton::ConnectedOnRight);
 
         normGainLabel.setText("", juce::dontSendNotification);
         normGainLabel.setFont(juce::Font(10.0f));
-        normGainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFFFFFFF));
+        normGainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
         normGainLabel.setJustificationType(juce::Justification::centred);
         addAndMakeVisible(normGainLabel);
         normGainLabel.setVisible(false);
@@ -2820,7 +2823,7 @@ juce::TextButton::ConnectedOnRight);
 
         durationLabel.setFont(juce::Font(11.0f));
         bottomInfoLabel.setFont(juce::Font(11.0f, juce::Font::bold));
-        bottomInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFD4A017));
+        bottomInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
     }
     
     void paint(juce::Graphics& g) override
@@ -2828,9 +2831,9 @@ juce::TextButton::ConnectedOnRight);
         // Draw card background — a glow dark blue while a track is being edited.
         if (trackEditing)
         {
-            g.setColour (juce::Colour (0xFF0A1A32));
+            g.setColour (juce::Colour (0xFF001C1C));
             g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
-            g.setColour (juce::Colour (0xFF2A6BB0));
+            g.setColour (juce::Colour (0xFF00E676));
             g.drawRoundedRectangle (getLocalBounds().toFloat(), 8.0f, 2.0f);
         }
         else
@@ -2849,11 +2852,11 @@ juce::TextButton::ConnectedOnRight);
             juce::Path cardClip;
             cardClip.addRoundedRectangle(getLocalBounds().toFloat(), 8.0f);
             g.reduceClipRegion(cardClip);
-            g.setColour(juce::Colour(0xFF2A2A2A));
+            g.setColour(juce::Colour(0xFF001C1C));
             g.fillRect(footerBounds);
             g.restoreState();
             // Subtle top separator line
-            g.setColour(juce::Colour(0xFF444444));
+            g.setColour(juce::Colour(0xFF001C1C));
             g.drawHorizontalLine(footerBounds.getY(),
                                  (float)footerBounds.getX(),
                                  (float)footerBounds.getRight());
@@ -2862,7 +2865,7 @@ juce::TextButton::ConnectedOnRight);
         // Draw dark outline around every VISIBLE TextButton child.
         // Must skip invisible components — hidden tab controls still exist as children
         // but must not draw their outlines when their tab is not active.
-        g.setColour(juce::Colour(0xFF0A0A0A));
+        g.setColour(juce::Colour(0xFF021A1A));
         for (auto* child : getChildren())
             if (child->isVisible() && dynamic_cast<juce::TextButton*>(child) != nullptr)
                 g.drawRect(child->getBounds(), 1);
@@ -2984,8 +2987,8 @@ juce::TextButton::ConnectedOnRight);
         if (name.isNotEmpty())
         {
             tuneButton.setButtonText(name);
-            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF1A5A1A)); // dark green
-            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF00FF88)); // bright green text
+            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
             // Build bottomInfoLabel text
             juce::String info = name;
             if (freqHz > 0.0)
@@ -2995,8 +2998,8 @@ juce::TextButton::ConnectedOnRight);
         else
         {
             tuneButton.setButtonText("Tune");
-            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             updatePitchDisplay(pitchOffset); // restore normal bottom label
         }
     }
@@ -3067,7 +3070,7 @@ juce::TextButton::ConnectedOnRight);
             // Restore full amber if still ON
             if (oneShotEnabled)
             {
-                oneShotButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFFFB300));
+                oneShotButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
                 oneShotButton.repaint();
             }
         }
@@ -3096,10 +3099,6 @@ juce::TextButton::ConnectedOnRight);
     {
         transientDetectionEnabled = enabled;
         detectionToggleButton.setToggleState(enabled, juce::dontSendNotification);
-        detectionToggleButton.setColour(juce::TextButton::buttonColourId,
-            enabled ? juce::Colour(0xFF8B2500) : juce::Colour(0xFF4A4A4A));
-        detectionToggleButton.setColour(juce::TextButton::textColourOffId,
-            enabled ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF7A7A7A));
         updateTransientControlsState();
     }
 
@@ -3488,8 +3487,8 @@ juce::TextButton::ConnectedOnRight);
         tuneApplied      = false;
         pitchManual      = false;
         tuneButton.setButtonText("Tune");
-        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         tuneButton.setEnabled(true);
 
         // CRITICAL FIX #1: Store file FIRST
@@ -3842,13 +3841,13 @@ juce::TextButton::ConnectedOnRight);
                 if (flashActive)
                 {
                     // Bright white fill flash on double-click reset
-                    g.setColour(juce::Colour(0x88FFFFFF));
+                    g.setColour(juce::Colour(0x88F5F9F8));
                     g.fillRect(getLocalBounds().reduced(1));
                 }
                 else if (isHovered || isDragging)
                 {
                     // Subtle white outline glow to signal interactivity
-                    g.setColour(juce::Colour(0x44FFFFFF));
+                    g.setColour(juce::Colour(0x44F5F9F8));
                     g.drawRect(getLocalBounds().reduced(1), 1);
                 }
             }
@@ -4011,7 +4010,7 @@ juce::TextButton::ConnectedOnRight);
 
                 if (!currentAudioFile.existsAsFile())
                 {
-                    g.setColour(juce::Colour(0xFF888888));
+                    g.setColour(juce::Colour(0xA6F5F9F8));
                     g.setFont(juce::Font(14.0f, juce::Font::italic));
                     g.drawText("No waveform", bounds, juce::Justification::centred, true);
                     return;
@@ -4054,7 +4053,7 @@ juce::TextButton::ConnectedOnRight);
 
                 if (totalLength <= 0 || numChannels <= 0)
                 {
-                    g.setColour(juce::Colour(0xFF888888));
+                    g.setColour(juce::Colour(0xA6F5F9F8));
                     g.setFont(juce::Font(14.0f, juce::Font::italic));
                     g.drawText("Invalid audio data", bounds, juce::Justification::centred, true);
                     return;
@@ -4293,7 +4292,7 @@ juce::TextButton::ConnectedOnRight);
                 // Draw transient positions as small tick marks at waveform top
                 if (!transientPositionsNormalized.empty())
                 {
-                    g.setColour(juce::Colour(0xFFE84A1A).withAlpha(0.75f));
+                    g.setColour(juce::Colour(0xFF00E676).withAlpha(0.75f));
                     for (float tn : transientPositionsNormalized)
                     {
                         float tx = waveformBounds.getX() + tn * actualWaveformWidth;
@@ -4315,7 +4314,7 @@ juce::TextButton::ConnectedOnRight);
                 {
                     float hlStartX = waveformBounds.getX() + startMarkerNormalized * actualWaveformWidth;
                     float hlEndX   = waveformBounds.getX() + endMarkerNormalized   * actualWaveformWidth;
-                    g.setColour(juce::Colour(0xFFB4FF00).withAlpha(0.20f)); // rgba(180,255,0,0.20)
+                    g.setColour(juce::Colour(0xFF00E676).withAlpha(0.20f)); // rgba(180,255,0,0.20)
                     g.fillRect(juce::Rectangle<float>(hlStartX, (float)waveformBounds.getY(),
                                                       hlEndX - hlStartX, (float)waveformBounds.getHeight()));
                 }
@@ -4349,9 +4348,9 @@ juce::TextButton::ConnectedOnRight);
                         envPath.lineTo         (endX,      yBottom);
                         envPath.closeSubPath();
 
-                        g.setColour(juce::Colour(0xFFFF00C8).withAlpha(0.25f)); // fuchsia fill
+                        g.setColour(juce::Colour(0xFF00E676).withAlpha(0.25f)); // fuchsia fill
                         g.fillPath(envPath);
-                        g.setColour(juce::Colour(0xFFFF00C8).withAlpha(0.60f)); // fuchsia outline
+                        g.setColour(juce::Colour(0xFF00E676).withAlpha(0.60f)); // fuchsia outline
                         g.strokePath(envPath, juce::PathStrokeType(1.5f));
                     }
                 }
@@ -4360,8 +4359,8 @@ juce::TextButton::ConnectedOnRight);
                 // Flash alternates bright/dim each 100ms tick for a pulse effect
                 bool flashOn = (markerFlashCountdown > 0) && (markerFlashCountdown % 2 != 0);
                 juce::Colour startMarkerColour = flashOn
-                    ? juce::Colour(0xFFE84A1A)  // orange-red flash matching start snap buttons
-                    : juce::Colour(0xFFCC0000); // normal deep red
+                    ? juce::Colour(0xFF00E676)
+                    : juce::Colour(0xFFF5F9F8);
                 float markerX = waveformBounds.getX() + startMarkerNormalized * actualWaveformWidth;
                 g.setColour(startMarkerColour.withAlpha(0.9f));
                 g.drawLine(markerX, (float)rulerBounds.getY(),
@@ -4377,8 +4376,8 @@ juce::TextButton::ConnectedOnRight);
                 // Draw end point marker — cyan normally, flash orange on transient snap
                 bool endFlashOn = (endMarkerFlashCountdown > 0) && (endMarkerFlashCountdown % 2 != 0);
                 juce::Colour endMarkerColour = endFlashOn
-                    ? juce::Colour(0xFF00B4D8)  // cyan flash matching end snap buttons
-                    : juce::Colour(0xFF00AACC); // normal cyan
+                    ? juce::Colour(0xFF00E676)  // cyan flash matching end snap buttons
+                    : juce::Colour(0xFF00E676); // normal cyan
                 float endMarkerX = waveformBounds.getX() + endMarkerNormalized * actualWaveformWidth;
                 g.setColour(endMarkerColour.withAlpha(0.9f));
                 g.drawLine(endMarkerX, (float)rulerBounds.getY(),
@@ -4397,9 +4396,9 @@ juce::TextButton::ConnectedOnRight);
                     juce::String zoomText = juce::String(zoomLevel, 1) + "x";
                     auto indicRect = juce::Rectangle<int>(viewScrollX + 4, rulerBounds.getY() + 1,
                                                           44, rulerHeight - 2);
-                    g.setColour(juce::Colour(0xCC1E1E1E));
+                    g.setColour(juce::Colour(0xCC001C1C));
                     g.fillRoundedRectangle(indicRect.toFloat(), 2.0f);
-                    g.setColour(juce::Colour(0xFFAAFF00));
+                    g.setColour(juce::Colour(0xFF00E676));
                     g.setFont(juce::Font(9.0f, juce::Font::bold));
                     g.drawText(zoomText, indicRect, juce::Justification::centred, false);
                 }
@@ -4413,7 +4412,7 @@ juce::TextButton::ConnectedOnRight);
                     // the light "paper" waveform of the Dark theme, but the
                     // terminal themes have a black panel, so use the accent there.
                     g.setColour (Theme::isTerminal() ? Theme::accent()
-                                                     : juce::Colour (0xFF000000));
+                                                     : juce::Colour (0xFF021A1A));
                     g.drawLine(phX, (float)waveformBounds.getY(),
                                phX, (float)waveformBounds.getBottom(), 1.5f);
 
@@ -4451,9 +4450,9 @@ juce::TextButton::ConnectedOnRight);
                 // ===== RECORDING OVERLAY — drawn on top of everything =====
                 if (isRecordingOverlayActive)
                 {
-                    g.setColour(juce::Colour(0x55FF0000));  // semi-transparent red
+                    g.setColour(juce::Colour(0x55D9534F));  // semi-transparent red
                     g.fillRect(bounds);
-                    g.setColour(juce::Colour(0xFFFFFFFF));
+                    g.setColour(juce::Colour(0xFFF5F9F8));
                     g.setFont(juce::Font(16.0f, juce::Font::bold));
                     g.drawText("RECORDING...", bounds, juce::Justification::centred, false);
                 }
@@ -4500,7 +4499,7 @@ juce::TextButton::ConnectedOnRight);
                                                        cy - 26.0f);
 
                     const juce::Rectangle<int> box (bx, by, tw, 18);
-                    g.setColour (juce::Colour (0xE6000000));
+                    g.setColour (juce::Colour (0xE6021A1A));
                     g.fillRoundedRectangle (box.toFloat(), 3.0f);
                     g.setColour (crossColour);
                     g.drawRoundedRectangle (box.toFloat(), 3.0f, 1.0f);
@@ -4939,7 +4938,7 @@ juce::TextButton::ConnectedOnRight);
                                                 / (double) renderWidth;
 
                 // Subtle red recording tint over the waveform area.
-                g.setColour (juce::Colour (0x18FF3B30));
+                g.setColour (juce::Colour (0x1800E676));
                 g.fillRect (waveformBounds);
 
                 // Time ruler for the live take.
@@ -5004,7 +5003,7 @@ juce::TextButton::ConnectedOnRight);
 
                 if (completed > 0)
                 {
-                    const juce::Colour liveColour (0xFFFF5A3C);
+                    const juce::Colour liveColour (0xFF00E676);
 
                     if (numChannels > 1)
                     {
@@ -5104,9 +5103,9 @@ juce::TextButton::ConnectedOnRight);
                     auto badge = juce::Rectangle<int> (
                         juce::jmax (waveformBounds.getX(), waveformBounds.getRight() - 112),
                         waveformBounds.getY() + 6, 104, 18);
-                    g.setColour (juce::Colour (0xCC000000));
+                    g.setColour (juce::Colour (0xCC021A1A));
                     g.fillRoundedRectangle (badge.toFloat(), 3.0f);
-                    g.setColour (juce::Colour (0xFFFF4B3A));
+                    g.setColour (juce::Colour (0xFFD9534F));
                     g.fillEllipse ((float) badge.getX() + 6.0f, (float) badge.getY() + 6.0f,
                                    6.0f, 6.0f);
                     g.setColour (juce::Colours::white);
@@ -5252,14 +5251,14 @@ juce::TextButton::ConnectedOnRight);
         if (currentMidiNote < 0)
         {
             midiNoteLabel.setText("-- (off)", juce::dontSendNotification);
-            midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF555555));
+            midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0x6600E676));
         }
         else
         {
             juce::String noteName = juce::MidiMessage::getMidiNoteName(currentMidiNote, true, true, true);
             midiNoteLabel.setText(juce::String(currentMidiNote) + " (" + noteName + ")",
                                   juce::dontSendNotification);
-            midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFE25A00));
+            midiNoteLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         }
     }
 
@@ -5268,18 +5267,18 @@ juce::TextButton::ConnectedOnRight);
         if (currentMidiChannel < 0)
         {
             midiChannelLabel.setText("Ch --", juce::dontSendNotification);
-            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF555555));
+            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0x6600E676));
         }
         else if (currentMidiChannel == 0)
         {
             midiChannelLabel.setText("Ch All", juce::dontSendNotification);
-            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
+            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         }
         else
         {
             midiChannelLabel.setText("Ch " + juce::String(currentMidiChannel),
                                      juce::dontSendNotification);
-            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
+            midiChannelLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
         }
     }
     
@@ -5464,10 +5463,10 @@ void adjustPitchUp()
         else
         {
             // Nothing valid — flash button briefly to indicate no target
-            prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF884400));
+            prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
             juce::Timer::callAfterDelay(300, [this]
             {
-                prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00B4D8));
+                prevEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
             });
         }
     }
@@ -5497,10 +5496,10 @@ void adjustPitchUp()
         }
         else
         {
-            nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF884400));
+            nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
             juce::Timer::callAfterDelay(300, [this]
             {
-                nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00B4D8));
+                nextEndTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
             });
         }
     }
@@ -5528,10 +5527,10 @@ void adjustPitchUp()
         }
         else
         {
-            prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF884400));
+            prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
             juce::Timer::callAfterDelay(300, [this]
             {
-                prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE84A1A));
+                prevTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
             });
         }
     }
@@ -5563,10 +5562,10 @@ void adjustPitchUp()
         }
         else
         {
-            nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF884400));
+            nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
             juce::Timer::callAfterDelay(300, [this]
             {
-                nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFFE84A1A));
+                nextTransientButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF00E676));
             });
         }
     }
@@ -5665,7 +5664,7 @@ void adjustPitchUp()
                 auto b = getLocalBounds().toFloat().reduced (1.0f);
 
                 auto colour = Theme::isTerminal() ? Theme::accent()
-                                                  : juce::Colour (0xFFE0E0E0);
+                                                  : juce::Colour (0xFFF5F9F8);
                 if (down)         colour = colour.brighter (0.35f);
                 if (highlighted)  colour = colour.brighter (0.15f);
 
@@ -5678,7 +5677,7 @@ void adjustPitchUp()
             }
         };
 
-        struct BoldPlusButtonLAF : public juce::LookAndFeel_V4
+        struct BoldPlusButtonLAF : public JaibaLookAndFeel
     {
         juce::Font getTextButtonFont(juce::TextButton&, int) override
         {
@@ -5688,15 +5687,15 @@ void adjustPitchUp()
                                    bool, bool) override
         {
             auto bounds = button.getLocalBounds().toFloat();
-            g.setColour(juce::Colour(0xFF4A4A4A));  // dark fill
+            g.setColour(juce::Colour(0xFF001C1C));  // dark fill
             g.fillRect(bounds);
-            g.setColour(juce::Colour(0xFFC3FF42));  // neon green border
+            g.setColour(juce::Colour(0xFF00E676));  // neon green border
             g.drawRect(bounds, 1.0f);
         }
         void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override
         {
             auto bounds = button.getLocalBounds().toFloat();
-            g.setColour(juce::Colour(0xFFC3FF42));  // neon green text
+            g.setColour(juce::Colour(0xFF00E676));  // neon green text
             g.setFont(getTextButtonFont(button, button.getHeight()));
             g.drawText(button.getButtonText(), bounds, juce::Justification::centred);
         }
@@ -5714,7 +5713,7 @@ void adjustPitchUp()
     juce::TextButton trackEditApplyButton  { "Apply to track" };
     juce::TextButton trackEditCancelButton { "Cancel" };
     // Finger-sized horizontal scrollbar for the waveform viewport.
-    struct BigScrollbarLAF : public juce::LookAndFeel_V4
+    struct BigScrollbarLAF : public JaibaLookAndFeel
     {
         int getDefaultScrollbarWidth() override { return 22; }
     };
@@ -5884,7 +5883,7 @@ void adjustPitchUp()
     juce::ListenerList<Listener> listeners;
     int fixedViewportWidth = 700;  // Will be updated in resized()
     bool expandedView = false;
-    juce::Colour defaultScrollbarThumb { 0xFF4D9FFF };  // stock thumb colour
+    juce::Colour defaultScrollbarThumb { 0xFF00E676 };  // stock thumb colour
     double waveformZoomLevel = 1.0;
 
     // ===== REC TAB PANEL =====
@@ -5898,17 +5897,17 @@ void adjustPitchUp()
             // ----- Input source -----
             // Delta 1010LT: XLR inputs 1-2 (mic/line), RCA line inputs 3-8.
             sourceLabel.setText("Source", juce::dontSendNotification);
-            sourceLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            sourceLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             sourceLabel.setFont(juce::Font(11.0f));
             sourceLabel.setJustificationType(juce::Justification::centredLeft);
             addAndMakeVisible(sourceLabel);
 
             for (int i = 0; i < JaibaInput::kNumSources; ++i)
                 sourceCombo.addItem(JaibaInput::kSources[i].label, JaibaInput::kSources[i].id + 1);
-            sourceCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF2A2A2A));
-            sourceCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFCECECE));
-            sourceCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0xFF4A4A4A));
-            sourceCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFFCECECE));
+            sourceCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF001C1C));
+            sourceCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFF5F9F8));
+            sourceCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0x6600E676));
+            sourceCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFF00E676));
             sourceCombo.setSelectedId(currentSourceId + 1, juce::dontSendNotification);
             sourceCombo.setTooltip("Sound-card input: pick a stereo pair or an "
                                    "individual mono channel (mic = XLR 1-2, RCA = line 3-8)");
@@ -5926,7 +5925,7 @@ void adjustPitchUp()
 
             // ----- Input dB meter + gain (row 3) -----
             meterLabel.setText("Input", juce::dontSendNotification);
-            meterLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            meterLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             meterLabel.setFont(juce::Font(11.0f));
             meterLabel.setJustificationType(juce::Justification::centredLeft);
             addAndMakeVisible(meterLabel);
@@ -5934,7 +5933,7 @@ void adjustPitchUp()
             addAndMakeVisible(inputMeter);
 
             gainLabel.setText("Gain", juce::dontSendNotification);
-            gainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            gainLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             gainLabel.setFont(juce::Font(11.0f));
             gainLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(gainLabel);
@@ -5943,9 +5942,9 @@ void adjustPitchUp()
             gainSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             gainSlider.setRange(-24.0, 24.0, 0.5);
             gainSlider.setValue(0.0, juce::dontSendNotification);
-            gainSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF3A3A3A));
-            gainSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFFC97A2B));
-            gainSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFCECECE));
+            gainSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+            gainSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00E676));
+            gainSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFF00E676));
             gainSlider.setTooltip("Input gain (digital trim, -24 to +24 dB) applied "
                                   "before the meter and recording");
             gainSlider.onValueChange = [this]
@@ -5957,7 +5956,7 @@ void adjustPitchUp()
             addAndMakeVisible(gainSlider);
 
             gainValueLabel.setText("0.0 dB", juce::dontSendNotification);
-            gainValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            gainValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             gainValueLabel.setFont(juce::Font(11.0f, juce::Font::bold));
             gainValueLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(gainValueLabel);
@@ -5965,10 +5964,10 @@ void adjustPitchUp()
             // ----- Monitor output (row 4) -----
             monitorButton.setButtonText("Monitor");
             monitorButton.setClickingTogglesState(true);
-            monitorButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-            monitorButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00CF7F));
-            monitorButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-            monitorButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            monitorButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+            monitorButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+            monitorButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+            monitorButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
             monitorButton.setTooltip("Monitor the selected input on the chosen output. "
                                      "OFF by default to prevent feedback.");
             monitorButton.onClick = [this]
@@ -5982,10 +5981,10 @@ void adjustPitchUp()
             for (int i = 0; i < JaibaMonitor::kNumRoutes; ++i)
                 monitorOutCombo.addItem(JaibaMonitor::kRoutes[i].label,
                                         JaibaMonitor::kRoutes[i].id + 1);
-            monitorOutCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF2A2A2A));
-            monitorOutCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFCECECE));
-            monitorOutCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0xFF4A4A4A));
-            monitorOutCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFFCECECE));
+            monitorOutCombo.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF001C1C));
+            monitorOutCombo.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFF5F9F8));
+            monitorOutCombo.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0x6600E676));
+            monitorOutCombo.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFF00E676));
             monitorOutCombo.setSelectedId(JaibaMonitor::kDefaultRouteId + 1,
                                           juce::dontSendNotification);
             monitorOutCombo.setTooltip("Monitor output destination. "
@@ -5999,7 +5998,7 @@ void adjustPitchUp()
             addAndMakeVisible(monitorOutCombo);
 
             monitorVolumeLabel.setText("Vol", juce::dontSendNotification);
-            monitorVolumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            monitorVolumeLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             monitorVolumeLabel.setFont(juce::Font(11.0f));
             monitorVolumeLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(monitorVolumeLabel);
@@ -6008,9 +6007,9 @@ void adjustPitchUp()
             monitorVolumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             monitorVolumeSlider.setRange(0.0, 1.0, 0.01);
             monitorVolumeSlider.setValue(1.0, juce::dontSendNotification);
-            monitorVolumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF3A3A3A));
-            monitorVolumeSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00CF7F));
-            monitorVolumeSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFCECECE));
+            monitorVolumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+            monitorVolumeSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00E676));
+            monitorVolumeSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFF5F9F8));
             monitorVolumeSlider.setTooltip("Monitor output volume (does not affect recording or pads)");
             monitorVolumeSlider.onValueChange = [this]
             {
@@ -6021,36 +6020,36 @@ void adjustPitchUp()
             addAndMakeVisible(monitorVolumeSlider);
 
             monitorVolumeValue.setText("100%", juce::dontSendNotification);
-            monitorVolumeValue.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            monitorVolumeValue.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             monitorVolumeValue.setFont(juce::Font(11.0f, juce::Font::bold));
             monitorVolumeValue.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(monitorVolumeValue);
 
             // ----- Tap Tempo -----
             tapButton.setButtonText("Tap");
-            tapButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A3A00));
-            tapButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            tapButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            tapButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             tapButton.onClick = [this] { handleTap(); };
             addAndMakeVisible(tapButton);
 
             tapBpmLabel.setText("--- BPM", juce::dontSendNotification);
-            tapBpmLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF888888));
+            tapBpmLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             tapBpmLabel.setFont(juce::Font(11.0f, juce::Font::bold));
             tapBpmLabel.setJustificationType(juce::Justification::centred);
             addAndMakeVisible(tapBpmLabel);
 
             tapLockButton.setButtonText("Lock");
             tapLockButton.setClickingTogglesState(true);
-            tapLockButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-            tapLockButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFFB87800));
-            tapLockButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-            tapLockButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            tapLockButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+            tapLockButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+            tapLockButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+            tapLockButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
             tapLockButton.setEnabled(false);  // enabled once we have a BPM reading
             addAndMakeVisible(tapLockButton);
 
             tapClearButton.setButtonText("Clr");
-            tapClearButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A1A00));
-            tapClearButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            tapClearButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            tapClearButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             tapClearButton.setEnabled(false);
             tapClearButton.onClick = [this]
             {
@@ -6059,8 +6058,9 @@ void adjustPitchUp()
                 tapLockButton.setEnabled(false);
                 tapClearButton.setEnabled(false);
                 tapBpmLabel.setText("--- BPM", juce::dontSendNotification);
-                tapBpmLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF888888));
-                tapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF4A3A00));
+                tapBpmLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
+                tapButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xFF001C1C));
+                tapButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             };
             addAndMakeVisible(tapClearButton);
 
@@ -6068,7 +6068,7 @@ void adjustPitchUp()
             // The +/- buttons are shown only in G-pad transfer mode, where they
             // pick the kit pad to copy into the selected G pad.
             targetPadLabel.setText("Pad: -", juce::dontSendNotification);
-            targetPadLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFCECECE));
+            targetPadLabel.setColour(juce::Label::textColourId, juce::Colour(0xFFF5F9F8));
             targetPadLabel.setFont(juce::Font(11.0f));
             targetPadLabel.setJustificationType(juce::Justification::centredLeft);
             addAndMakeVisible(targetPadLabel);
@@ -6086,10 +6086,10 @@ void adjustPitchUp()
             // ----- Metronome -----
             metronomeButton.setButtonText("Metro");
             metronomeButton.setClickingTogglesState(true);
-            metronomeButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF4A4A4A));
-            metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00CF7F));
-            metronomeButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFCECECE));
-            metronomeButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF111111));
+            metronomeButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xFF001C1C));
+            metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xFF00E676));
+            metronomeButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFF5F9F8));
+            metronomeButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xFF021A1A));
             // Fire metronome listener immediately on every toggle, not just at record time.
             metronomeButton.onClick = [this]
             {
@@ -6103,9 +6103,9 @@ void adjustPitchUp()
             metronomeVolumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             metronomeVolumeSlider.setRange(0.0, 1.0, 0.01);
             metronomeVolumeSlider.setValue(0.5, juce::dontSendNotification);
-            metronomeVolumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF3A3A3A));
-            metronomeVolumeSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00CF7F));
-            metronomeVolumeSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFCECECE));
+            metronomeVolumeSlider.setColour(juce::Slider::backgroundColourId, juce::Colour(0xFF021A1A));
+            metronomeVolumeSlider.setColour(juce::Slider::trackColourId,      juce::Colour(0xFF00E676));
+            metronomeVolumeSlider.setColour(juce::Slider::thumbColourId,      juce::Colour(0xFFF5F9F8));
             metronomeVolumeSlider.setTooltip("Metronome volume");
             metronomeVolumeSlider.onValueChange = [this]
             {
@@ -6116,8 +6116,8 @@ void adjustPitchUp()
 
             // ----- Drop Pad -----
             dropPadButton.setButtonText("Drop Pad");
-            dropPadButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A2A1A));
-            dropPadButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            dropPadButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            dropPadButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             dropPadButton.onClick = [this]
             {
                 if (isGlobalPadMode)
@@ -6134,8 +6134,8 @@ void adjustPitchUp()
 
             // ----- Transfer (G pad mode only — hidden in normal mode) -----
             transferButton.setButtonText("Load Kit Pad");
-            transferButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF003A6A));
-            transferButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+            transferButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            transferButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             transferButton.onClick = [this]
             {
                 if (owner.onTransferKitPadToGlobal)
@@ -6146,8 +6146,8 @@ void adjustPitchUp()
 
             // ----- Record -----
             recordButton.setButtonText("Record");
-            recordButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF8B0000));
-            recordButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+            recordButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFFD9534F));
+            recordButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             recordButton.setTooltip("Record the selected sound-card input into the target pad");
             recordButton.onClick = [this]
             {
@@ -6172,8 +6172,8 @@ void adjustPitchUp()
             // ----- Stop -----
             stopButton.setButtonText("Stop");
             stopButton.setEnabled(false);
-            stopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-            stopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            stopButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            stopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             stopButton.setTooltip("Stop input recording and load the take into the selected pad");
             stopButton.onClick = [this]
             {
@@ -6185,7 +6185,7 @@ void adjustPitchUp()
 
             // ----- Status -----
             statusLabel.setText("Ready", juce::dontSendNotification);
-            statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF9DC95C));
+            statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xFF00E676));
             statusLabel.setFont(juce::Font(11.0f, juce::Font::italic));
             statusLabel.setJustificationType(juce::Justification::centredLeft);
             addAndMakeVisible(statusLabel);
@@ -6498,8 +6498,8 @@ void adjustPitchUp()
         static void styleCompact(juce::TextButton& btn, const juce::String& text)
         {
             btn.setButtonText(text);
-            btn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-            btn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            btn.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            btn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
         }
 
         // ===== Tap Tempo state =====
@@ -6509,11 +6509,15 @@ void adjustPitchUp()
         // Tap button flashes orange on each tap.
         void flashTapButton()
         {
-            tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFFB87800));
+            tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF00E676));
+            tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
             juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<RecControlPanel>(this)]
             {
                 if (sp != nullptr)
-                    sp->tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF4A3A00));
+                {
+                    sp->tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+                    sp->tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
+                }
             });
         }
 
@@ -6531,7 +6535,7 @@ void adjustPitchUp()
                 currentBpm = juce::jlimit (60.0, 360.0, bpm);
 
                 tapBpmLabel.setText (juce::String (currentBpm, 1) + " BPM", juce::dontSendNotification);
-                tapBpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFFFE000));
+                tapBpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
 
                 tapLockButton.setEnabled (true);
                 tapClearButton.setEnabled (true);
@@ -6581,8 +6585,8 @@ void adjustPitchUp()
                 g.drawRoundedRectangle (bounds, corner, 1.0f);
             }
 
-            g.setColour ((isActiveTab || down) ? juce::Colours::black : phosphor);
-            g.setFont (juce::Font (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::bold));
+            g.setColour ((isActiveTab || down) ? Theme::richBlack() : Theme::antiFlashWhite());
+            g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
             g.drawText (getButtonText(), getLocalBounds().toFloat().reduced (2.0f, 1.0f),
                         juce::Justification::centred, false);
         }
@@ -6745,17 +6749,17 @@ void adjustPitchUp()
     void updateTransientControlsState()
     {
         const bool on = transientDetectionEnabled;
-        const auto grayBg   = juce::Colour(0xFF555555);
-        const auto grayText = juce::Colour(0xFF555555);
+        const auto grayBg   = juce::Colour(0x6600E676);
+        const auto grayText = juce::Colour(0x6600E676);
 
         // Start snap buttons: orange-red when enabled; gray when disabled
         for (auto* btn : { &prevTransientButton, &nextTransientButton })
         {
             btn->setEnabled(on);
             btn->setColour(juce::TextButton::buttonColourId,
-                           on ? juce::Colour(0xFFE84A1A) : grayBg);
+                           on ? juce::Colour(0xFF00E676) : grayBg);
             btn->setColour(juce::TextButton::textColourOffId,
-                           on ? juce::Colour(0xFFFFFFFF) : grayText);
+                           on ? juce::Colour(0xFFF5F9F8) : grayText);
         }
 
         // End snap buttons: cyan-blue when enabled; gray when disabled
@@ -6763,19 +6767,19 @@ void adjustPitchUp()
         {
             btn->setEnabled(on);
             btn->setColour(juce::TextButton::buttonColourId,
-                           on ? juce::Colour(0xFF00B4D8) : grayBg);
+                           on ? juce::Colour(0xFF00E676) : grayBg);
             btn->setColour(juce::TextButton::textColourOffId,
-                           on ? juce::Colour(0xFFFFFFFF) : grayText);
+                           on ? juce::Colour(0xFFF5F9F8) : grayText);
         }
 
         // Sens knob: dark red fill when enabled; gray when disabled
         sensDragLabel.setEnabled(on);
         sensDragLabel.setColour(juce::Label::textColourId,
-                                on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF555555));
+                                on ? juce::Colour(0xFFF5F9F8) : juce::Colour(0x6600E676));
 
         // Count label: white when enabled; gray when disabled
         transientCountLabel.setColour(juce::Label::textColourId,
-                                      on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF555555));
+                                      on ? juce::Colour(0xFFF5F9F8) : juce::Colour(0x6600E676));
 
         repaint();
     }
@@ -6891,13 +6895,13 @@ void adjustPitchUp()
             if (btn == nullptr) return;
             if (active)
             {
-                btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF6A6A6A));
-                btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFFFFFFF));
+                btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xA6F5F9F8));
+                btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             }
             else
             {
-                btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-                btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+                btn->setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+                btn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
             }
         }
     };
@@ -7178,7 +7182,7 @@ public:
     {
         auto& sb = waveformViewport.getHorizontalScrollBar();
         sb.setColour (juce::ScrollBar::thumbColourId,
-                      Theme::isTerminal() ? juce::Colour (0xFFE03C3C)
+                      Theme::isTerminal() ? juce::Colour (0xFF00E676)
                                           : defaultScrollbarThumb);
         sb.repaint();
     }
@@ -7356,7 +7360,7 @@ public:
     {
         toastLabel.setText(msg, juce::dontSendNotification);
         toastLabel.setColour(juce::Label::backgroundColourId,
-                             isError ? juce::Colour(0xFF8B0000) : juce::Colour(0xFF006000));
+                             isError ? juce::Colour(0xFF021A1A) : juce::Colour(0xFF001C1C));
         toastLabel.setVisible(true);
         juce::Component::SafePointer<SampleCard> safe(this);
         juce::Timer::callAfterDelay(2000, [safe]() mutable {
@@ -7604,16 +7608,18 @@ public:
     void updateAdsrControlsState()
     {
         const bool on = adsrEnabled;
-        const juce::Colour activeFill(0xFFBB0090); // fuchsia-ish for knobs
-        const juce::Colour dimFill   (0xFF555555);
-        const juce::Colour activeText(0xFFFFFFFF);
-        const juce::Colour dimText   (0xFF555555);
+        const juce::Colour activeFill(0xFF001C1C);
+        const juce::Colour activeText(0xFFF5F9F8);
+        const juce::Colour dimText   (0xA6F5F9F8);
 
         for (auto* k : {&adsrAtkKnob, &adsrDcyKnob, &adsrSusKnob, &adsrRelKnob})
         {
             k->setEnabled(on);
-            k->setColour(juce::Slider::rotarySliderFillColourId, on ? activeFill : dimFill);
-            k->setColour(juce::Slider::thumbColourId, on ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFF777777));
+            k->setColour(juce::Slider::rotarySliderFillColourId, activeFill);
+            k->setColour(juce::Slider::rotarySliderOutlineColourId,
+                         on ? juce::Colour(0xFF00E676) : juce::Colour(0x4000E676));
+            k->setColour(juce::Slider::thumbColourId,
+                         on ? juce::Colour(0xFFF5F9F8) : juce::Colour(0xA6F5F9F8));
         }
         for (auto* l : {&adsrAtkLabel,      &adsrDcyLabel,      &adsrSusLabel,      &adsrRelLabel,
                         &adsrAtkValueLabel, &adsrDcyValueLabel, &adsrSusValueLabel, &adsrRelValueLabel})
@@ -7817,8 +7823,8 @@ private:
         // Alternate between full amber and dimmer amber every tick (~350ms)
         oneShotPulsePhase = (oneShotPulsePhase + 1) % 2;
         juce::Colour c = (oneShotPulsePhase == 0)
-                         ? juce::Colour(0xFFFFB300)   // full amber
-                         : juce::Colour(0xFF886000);  // dim amber
+                         ? juce::Colour(0xFF00E676)   // full amber
+                         : juce::Colour(0xFF001C1C);  // dim amber
         oneShotButton.setColour(juce::TextButton::buttonOnColourId, c);
         oneShotButton.repaint();
     }
@@ -7829,10 +7835,10 @@ private:
     // Update mutually-exclusive target button highlight.
     void updateNormTargetButtonColors()
     {
-        const auto activeColor = juce::Colour(0xFFFFE000); // bright yellow
-        const auto activeTxt   = juce::Colour(0xFF111111);
-        const auto inactiveC   = juce::Colour(0xFF4A4A4A);
-        const auto inactiveTxt = juce::Colour(0xFFCECECE);
+        const auto activeColor = juce::Colour(0xFF00E676); // bright yellow
+        const auto activeTxt   = juce::Colour(0xFF021A1A);
+        const auto inactiveC   = juce::Colour(0xFF001C1C);
+        const auto inactiveTxt = juce::Colour(0xFFF5F9F8);
 
         struct { juce::TextButton* btn; float db; } items[] = {
             { &normTargetMinus12Button, -12.0f },
@@ -7940,9 +7946,9 @@ private:
     {
         gridResolutionButton.setEnabled(gridSnapEnabled);
         gridResolutionButton.setColour(juce::TextButton::buttonColourId,
-            gridSnapEnabled ? juce::Colour(0xFFAAFF00) : juce::Colour(0xFF3A3A3A));
+            gridSnapEnabled ? juce::Colour(0xFF00E676) : juce::Colour(0xFF001C1C));
         gridResolutionButton.setColour(juce::TextButton::textColourOffId,
-            gridSnapEnabled ? juce::Colour(0xFF111111) : juce::Colour(0xFF7A7A7A));
+            gridSnapEnabled ? juce::Colour(0xFF021A1A) : juce::Colour(0xA6F5F9F8));
     }
 
     // Choose the best default resolution for a given sample duration and apply it.
@@ -8035,7 +8041,7 @@ private:
     {
         if (e.eventComponent == &volumeKnob)
         {
-            volValueLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88FFFFFF));
+            volValueLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88F5F9F8));
             volValueLabel.repaint();
             juce::Timer::callAfterDelay(150, [safeThis = juce::Component::SafePointer<SampleCard>(this)]()
             {
@@ -8051,13 +8057,13 @@ private:
             // Double-click → disable MIDI note trigger
             currentMidiNote = -1;
             updateMidiNoteDisplay();
-            midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88FFFFFF));
+            midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88F5F9F8));
             midiNoteLabel.repaint();
             juce::Timer::callAfterDelay(150, [safe = juce::Component::SafePointer<SampleCard>(this)]()
             {
                 if (auto* p = safe.getComponent())
                 {
-                    p->midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+                    p->midiNoteLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
                     p->midiNoteLabel.repaint();
                 }
             });
@@ -8068,13 +8074,13 @@ private:
             // Double-click → disable MIDI channel filter
             currentMidiChannel = -1;
             updateMidiChannelDisplay();
-            midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88FFFFFF));
+            midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0x88F5F9F8));
             midiChannelLabel.repaint();
             juce::Timer::callAfterDelay(150, [safe = juce::Component::SafePointer<SampleCard>(this)]()
             {
                 if (auto* p = safe.getComponent())
                 {
-                    p->midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF363636));
+                    p->midiChannelLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xFF001C1C));
                     p->midiChannelLabel.repaint();
                 }
             });
@@ -8086,13 +8092,13 @@ private:
     {
         if (on)
         {
-            freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00CFFF)); // ice blue
-            freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF111111)); // dark text
+            freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676)); // ice blue
+            freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A)); // dark text
         }
         else
         {
-            freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A)); // dark inactive
-            freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE)); // off-white text
+            freezeButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C)); // dark inactive
+            freezeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8)); // off-white text
         }
     }
 
@@ -8135,8 +8141,8 @@ private:
         setKeyboardCenterNote (currentMidiNote);
 
         tuneButton.setButtonText ("Tune");
-        tuneButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A4A4A));
-        tuneButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+        tuneButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+        tuneButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
 
         if (oldName.isNotEmpty() && bottomInfoLabel.getText().startsWith (oldName))
             bottomInfoLabel.setText ("", juce::dontSendNotification);
@@ -8159,8 +8165,8 @@ private:
         isTuneRunning.store(true);
         tuneButton.setEnabled(false);
         tuneButton.setButtonText("...");
-        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF2A4A2A));
-        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF00FF88));
+        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
 
         // Stop any previous thread
         if (tuneThread != nullptr)
@@ -8257,8 +8263,8 @@ private:
             detectedFreqHz   = 0.0;
 
             tuneButton.setButtonText("Tune");
-            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF4A4A4A));
-            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFCECECE));
+            tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF001C1C));
+            tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFFF5F9F8));
 
             bottomInfoLabel.setText("No pitch detected", juce::dontSendNotification);
 
@@ -8309,8 +8315,8 @@ private:
 
         // Button shows detected note in bright green
         tuneButton.setButtonText(detectedNoteName);
-        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF1A5A1A));
-        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF00FF88));
+        tuneButton.setColour(juce::TextButton::buttonColourId,  juce::Colour(0xFF00E676));
+        tuneButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xFF021A1A));
 
 
         // Notify listeners for persistence

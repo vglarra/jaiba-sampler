@@ -35,9 +35,9 @@ public:
         const float H = (float)getHeight();
 
         // Dark navy canvas + hairline border — matches the FFT spectrum view.
-        g.setColour(juce::Colour(0xFF0A0A18));
+        g.setColour(juce::Colour(0xFF001C1C));
         g.fillRoundedRectangle(0.0f, 0.0f, W, H, 3.0f);
-        g.setColour(juce::Colour(0xFF2A2A4A));
+        g.setColour(juce::Colour(0xFF001C1C));
         g.drawRoundedRectangle(0.5f, 0.5f, W - 1.0f, H - 1.0f, 3.0f, 1.0f);
 
         constexpr float kLabelW  = 18.0f;
@@ -56,7 +56,7 @@ public:
         drawLabels (g, 0.0f, meterTop, kLabelW, meterH, W);
 
         // "dB" label centred below the meter
-        g.setColour(juce::Colour(0xFF8A8AC8));
+        g.setColour(juce::Colour(0xFF00E676));
         g.setFont(juce::Font(7.0f));
         g.drawText("dB", 0, (int)(H - kBotPad), (int)W, (int)kBotPad,
                    juce::Justification::centred, false);
@@ -223,7 +223,7 @@ private:
                     float meterH, float totalW) const
     {
         g.setFont(juce::Font(7.0f));
-        g.setColour(juce::Colour(0xFF8A8AC8));   // dim lavender, matches "dB"
+        g.setColour(juce::Colour(0xFF00E676));   // dim lavender, matches "dB"
         const float rightX = totalW - labelW;
 
         for (int i = 0; i < kN; ++i)

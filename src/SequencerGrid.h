@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Sequencer.h"
+#include "Theme.h"
 
 //==============================================================================
 // Seq tab — step-sequencer shell.
@@ -17,7 +18,7 @@
 //==============================================================================
 // Thicker horizontal slider used by the sequencer's two level controls, so the
 // track and thumb are easy to grab on the touch panel.
-struct SeqThickSliderLAF : public juce::LookAndFeel_V4
+struct SeqThickSliderLAF : public JaibaLookAndFeel
 {
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h,
                            float sliderPos, float, float,
@@ -52,7 +53,7 @@ struct SeqThickSliderLAF : public juce::LookAndFeel_V4
 // The panel is touch-first, so keyboard focus is never useful -- and JUCE paints a
 // "blue line rectangle" focus outline around whatever control has focus.  This LAF
 // suppresses that outline entirely.
-struct SeqNoFocusLAF : public juce::LookAndFeel_V4
+struct SeqNoFocusLAF : public JaibaLookAndFeel
 {
     std::unique_ptr<juce::FocusOutline> createFocusOutlineForComponent (juce::Component&) override
     {
@@ -350,16 +351,16 @@ private:
             const int height = SeqPattern::kTracks * rowH;
             const int totalTks = pattern->totalTicks();
 
-            g.fillAll (juce::Colour (0xFF1B1B1B));
+            g.fillAll (juce::Colour (0xFF021A1A));
 
             for (int r = 0; r < SeqPattern::kTracks; ++r)
             {
                 const int y = r * rowH;
-                g.setColour ((r % 2) ? juce::Colour (0xFF202020) : juce::Colour (0xFF252525));
+                g.setColour ((r % 2) ? juce::Colour (0xFF001C1C) : juce::Colour (0xFF021A1A));
                 g.fillRect (0, y, width, rowH);
 
                 const auto& tr = pattern->tracks[(size_t) r];
-                auto col = juce::Colour (0xFF00CF7F);
+                auto col = juce::Colour (0xFF00E676);
                 if (tr.mute) col = col.withSaturation (0.15f);
 
                 for (const auto& b : tr.blocks)
@@ -398,7 +399,7 @@ private:
                     // Loop count label.
                     if (drawRight - drawLeft > 44.0f)
                     {
-                        g.setColour (juce::Colour (0xFF10341F));
+                        g.setColour (juce::Colour (0xFF001C1C));
                         g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
                         g.drawText ("x" + juce::String (b.loopCount),
                                     juce::Rectangle<int> ((int) drawLeft + 4, y + 2, 40, rowH - 4),
@@ -419,15 +420,15 @@ private:
                 const int x = (int) std::llround ((double) tick * (double) bw / (double) tpb);
                 if (x < 0 || x > width) continue;
 
-                if (tick % tpb == 0)           g.setColour (juce::Colour (0xFF5A5A5A));   // bar
-                else if (tick % beatTicks == 0) g.setColour (juce::Colour (0xFF3E3E3E));  // beat
-                else                           g.setColour (juce::Colour (0xFF2A2A2A));   // subdivision
+                if (tick % tpb == 0)           g.setColour (juce::Colour (0x6600E676));   // bar
+                else if (tick % beatTicks == 0) g.setColour (juce::Colour (0x4000E676));  // beat
+                else                           g.setColour (juce::Colour (0x2600E676));   // subdivision
 
                 g.drawVerticalLine (x, 0.0f, (float) height);
             }
 
             // Horizontal separators.
-            g.setColour (juce::Colour (0xFF2E2E2E));
+            g.setColour (juce::Colour (0x4000E676));
             for (int r = 1; r < SeqPattern::kTracks; ++r)
                 g.drawHorizontalLine (r * rowH, 0.0f, (float) width);
 
@@ -435,9 +436,9 @@ private:
             if (playheadBars >= 0.0)
             {
                 const int x = (int) (playheadBars * (double) bw);
-                g.setColour (juce::Colour (0x33FFFFFF));
+                g.setColour (juce::Colour (0x3300E676));
                 g.fillRect (x, 0, 2, height);
-                g.setColour (juce::Colour (0xAAFFFFFF));
+                g.setColour (juce::Colour (0xCC00E676));
                 g.drawVerticalLine (x, 0.0f, (float) height);
             }
         }
@@ -878,7 +879,7 @@ private:
                 l.setText (name, juce::dontSendNotification);
                 l.setJustificationType (juce::Justification::centredLeft);
                 l.setFont (juce::Font (juce::FontOptions (12.0f)));
-                l.setColour (juce::Label::textColourId, juce::Colour (0xFF222222));
+                l.setColour (juce::Label::textColourId, juce::Colour (0xFF001C1C));
                 addAndMakeVisible (l);
 
                 s.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -1007,21 +1008,21 @@ inline SeqControlPanel::SeqControlPanel()
 
     auto styleBtn = [](juce::TextButton& b, juce::Colour on)
     {
-        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF3A3A3A));
+        b.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
         b.setColour (juce::TextButton::buttonOnColourId, on);
-        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
-        b.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+        b.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+        b.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
     };
 
-    styleBtn (playButton, juce::Colour (0xFF00CF7F));
-    styleBtn (stopButton, juce::Colour (0xFFCC4444));
-    styleBtn (recButton,  juce::Colour (0xFFCC4444));
+    styleBtn (playButton, juce::Colour (0xFF00E676));
+    styleBtn (stopButton, juce::Colour (0xFFD9534F));
+    styleBtn (recButton,  juce::Colour (0xFFD9534F));
 
     // Distinct, always-visible colours for the two transport buttons.
-    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF1E8C46));
-    playButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF9E2B2B));
-    stopButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF00E676));
+    playButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
+    stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFFD9534F));
+    stopButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
 
     // Phase 1 built the shell; playback is live now, recording is Phase 3.
     stopButton.setEnabled (false);   // enabled while playing
@@ -1030,8 +1031,8 @@ inline SeqControlPanel::SeqControlPanel()
 
     // Rec arms Record mode: playing pads then writes steps into the grid.
     recButton.setClickingTogglesState (true);
-    recButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF9E2B2B));
-    recButton.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
+    recButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFD9534F));
+    recButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFFF5F9F8));
     recButton.setTooltip ("Arm Record - pads you play are written into the grid");
     recButton.onClick = [this]
     {
@@ -1049,8 +1050,8 @@ inline SeqControlPanel::SeqControlPanel()
         addAndMakeVisible (*b);
 
     // ---- Grid zoom ----
-    styleBtn (zoomOutButton, juce::Colour (0xFF3A6A9A));
-    styleBtn (zoomInButton,  juce::Colour (0xFF3A6A9A));
+    styleBtn (zoomOutButton, juce::Colour (0xFF001C1C));
+    styleBtn (zoomInButton,  juce::Colour (0xFF001C1C));
     zoomOutButton.setTooltip ("Zoom out (wider view, coarser pixels)");
     zoomInButton .setTooltip ("Zoom in (finer pixels for precise attack/release edits)");
     zoomOutButton.onClick = [this] { setZoom (gridZoom * 0.5f); };
@@ -1058,9 +1059,9 @@ inline SeqControlPanel::SeqControlPanel()
 
     zoomLabel.setJustificationType (juce::Justification::centred);
     zoomLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-    zoomLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF2A2A2A));
-    zoomLabel.setColour (juce::Label::outlineColourId,    juce::Colour (0xFF555555));
-    zoomLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFFCECECE));
+    zoomLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF001C1C));
+    zoomLabel.setColour (juce::Label::outlineColourId,    juce::Colour (0x6600E676));
+    zoomLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFFF5F9F8));
     zoomLabel.setText (juce::String (gridZoom, 1) + "x", juce::dontSendNotification);
     zoomLabel.setTooltip ("Grid zoom — double-click to reset to 1x");
     zoomLabel.onReset = [this] { setZoom (1.0f); };
@@ -1071,10 +1072,10 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Snap ----
     snapBox.setTooltip ("Grid resolution");
-    snapBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-    snapBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-    snapBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF555555));
-    snapBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF888888));
+    snapBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+    snapBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+    snapBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+    snapBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xA6F5F9F8));
     for (const auto s : seqSnapOrder())
         snapBox.addItem (seqSnapName (s), (int) s + 1);
     snapBox.onChange = [this]
@@ -1091,10 +1092,10 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Bars ----
     barsBox.setTooltip ("Pattern length");
-    barsBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-    barsBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-    barsBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF555555));
-    barsBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF888888));
+    barsBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+    barsBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+    barsBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+    barsBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xA6F5F9F8));
     barsBox.addItem ("1 bar",  1);
     barsBox.addItem ("2 bars", 2);
     barsBox.addItem ("4 bars", 3);
@@ -1115,7 +1116,7 @@ inline SeqControlPanel::SeqControlPanel()
     // ---- BPM (bank tempo — read-only here; it lives with the metronome) ----
     bpmLabel.setJustificationType (juce::Justification::centredLeft);
     bpmLabel.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
-    bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+    bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
     bpmLabel.setTooltip ("Drag up/down to set the tempo (shift = fine), "
                          "double-click for 120");
     bpmLabel.onTempoDragged = [this] (double bpm) { if (onTempoChanged) onTempoChanged (bpm); };
@@ -1128,7 +1129,7 @@ inline SeqControlPanel::SeqControlPanel()
     // ---- Swing/shuffle amount ----
     swingLabel.setJustificationType (juce::Justification::centredLeft);
     swingLabel.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
-    swingLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+    swingLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
     swingLabel.setTooltip ("Shuffle amount: drag up/down (shift = fine), double-click for straight");
     swingLabel.onSwingDragged = [this] (float s) { if (onSwingChanged) onSwingChanged (s); };
     swingLabel.onSwingReset   = [this] { if (onSwingChanged) onSwingChanged (0.5f); };
@@ -1136,10 +1137,10 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Tempo source ("song") for this bank ----
     tempoCombo.setTooltip ("Which tempo this bank follows: a song, or its own kit tempo");
-    tempoCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-    tempoCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-    tempoCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF555555));
-    tempoCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF888888));
+    tempoCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+    tempoCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+    tempoCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+    tempoCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xA6F5F9F8));
     tempoCombo.onChange = [this]
     {
         const int id = tempoCombo.getSelectedId();
@@ -1156,8 +1157,8 @@ inline SeqControlPanel::SeqControlPanel()
     addAndMakeVisible (tempoCombo);
 
     songMenuButton.setTooltip ("Rename or delete this song");
-    songMenuButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF3A3A3A));
-    songMenuButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+    songMenuButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+    songMenuButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     songMenuButton.onClick = [this]
     {
         juce::PopupMenu m;
@@ -1176,7 +1177,7 @@ inline SeqControlPanel::SeqControlPanel()
     // ---- Mode / Lock ----
     modeButton.setClickingTogglesState (true);
     modeButton.setTooltip ("Live (read-only) / Arrange (editable)");
-    styleBtn (modeButton, juce::Colour (0xFF3A6A9A));
+    styleBtn (modeButton, juce::Colour (0xFF001C1C));
     modeButton.setClickingTogglesState (false);
     modeButton.setTooltip ("Live (plays, grid read-only) -> Record (capture) -> "
                            "Arrange (edit)");
@@ -1192,7 +1193,7 @@ inline SeqControlPanel::SeqControlPanel()
 
     lockButton.setClickingTogglesState (true);
     lockButton.setTooltip ("Lock the pattern so a performance cannot edit it");
-    styleBtn (lockButton, juce::Colour (0xFFCC8800));
+    styleBtn (lockButton, juce::Colour (0xFF00E676));
     lockButton.onClick = [this]
     {
         if (pattern == nullptr) return;
@@ -1204,7 +1205,7 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Count-in (0 / 1 / 2 / 4 bars before recording) ----
     countInButton.setTooltip ("Metronome count-in before recording: 0 / 1 / 2 / 4 bars");
-    styleBtn (countInButton, juce::Colour (0xFF444444));
+    styleBtn (countInButton, juce::Colour (0xFF001C1C));
     countInButton.onClick = [this]
     {
         int next = 0;
@@ -1221,7 +1222,7 @@ inline SeqControlPanel::SeqControlPanel()
     // ---- Step / Block view toggle ----
     viewButton.setClickingTogglesState (true);
     viewButton.setTooltip ("Toggle the step sequencer and the block (arrangement) view");
-    styleBtn (viewButton, juce::Colour (0xFF6A4A00));
+    styleBtn (viewButton, juce::Colour (0xFF001C1C));
     viewButton.onClick = [this]
     {
         blockView = viewButton.getToggleState();
@@ -1238,10 +1239,10 @@ inline SeqControlPanel::SeqControlPanel()
     // ---- Metronome (copied from the Rec tab, two-way synced) ----
     metronomeButton.setButtonText ("Metro");
     metronomeButton.setClickingTogglesState (true);
-    metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
-    metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00CF7F));
-    metronomeButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
-    metronomeButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+    metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+    metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+    metronomeButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+    metronomeButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
     metronomeButton.setTooltip ("Standalone metronome (same control as the Rec tab)");
     metronomeButton.onClick = [this]
     {
@@ -1254,9 +1255,9 @@ inline SeqControlPanel::SeqControlPanel()
     metronomeVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     metronomeVolumeSlider.setRange (0.0, 1.0, 0.01);
     metronomeVolumeSlider.setValue (0.5, juce::dontSendNotification);
-    metronomeVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
-    metronomeVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00CF7F));
-    metronomeVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+    metronomeVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF021A1A));
+    metronomeVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00E676));
+    metronomeVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFF5F9F8));
     metronomeVolumeSlider.setLookAndFeel (&thickSliderLaf);
     metronomeVolumeSlider.setTooltip ("Metronome volume");
     metronomeVolumeSlider.onValueChange = [this]
@@ -1268,10 +1269,10 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Click sync: lock the metronome's phase to the sequencer ----
     syncButton.setClickingTogglesState (true);
-    syncButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF4A4A4A));
-    syncButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF3A7ACC));
-    syncButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
-    syncButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF111111));
+    syncButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+    syncButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+    syncButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+    syncButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
     syncButton.setTooltip ("Lock the metronome's downbeat to the sequencer's "
                            "(off = the click free-runs)");
     syncButton.onClick = [this]
@@ -1285,9 +1286,9 @@ inline SeqControlPanel::SeqControlPanel()
     seqVolumeLabel.setText ("Seq Vol", juce::dontSendNotification);
     seqVolumeLabel.setJustificationType (juce::Justification::centred);
     seqVolumeLabel.setFont (juce::Font (juce::FontOptions (10.0f)));
-    seqVolumeLabel.setColour (juce::Label::backgroundColourId,  juce::Colour (0xFF2A2A2A));
-    seqVolumeLabel.setColour (juce::Label::outlineColourId,     juce::Colour (0xFF555555));
-    seqVolumeLabel.setColour (juce::Label::textColourId,        juce::Colour (0xFFCECECE));
+    seqVolumeLabel.setColour (juce::Label::backgroundColourId,  juce::Colour (0xFF001C1C));
+    seqVolumeLabel.setColour (juce::Label::outlineColourId,     juce::Colour (0x6600E676));
+    seqVolumeLabel.setColour (juce::Label::textColourId,        juce::Colour (0xFFF5F9F8));
     seqVolumeLabel.setTooltip ("Sequencer master level (balances Seq against the pads)");
     addAndMakeVisible (seqVolumeLabel);
 
@@ -1295,9 +1296,9 @@ inline SeqControlPanel::SeqControlPanel()
     seqVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     seqVolumeSlider.setRange (0.0, 1.0, 0.01);
     seqVolumeSlider.setValue (1.0, juce::dontSendNotification);
-    seqVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF3A3A3A));
-    seqVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFFB87800));
-    seqVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFCECECE));
+    seqVolumeSlider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xFF021A1A));
+    seqVolumeSlider.setColour (juce::Slider::trackColourId,      juce::Colour (0xFF00E676));
+    seqVolumeSlider.setColour (juce::Slider::thumbColourId,      juce::Colour (0xFFF5F9F8));
     seqVolumeSlider.setLookAndFeel (&thickSliderLaf);
     seqVolumeSlider.setTooltip ("Sequencer master level (balances Seq against the pads)");
     seqVolumeSlider.onValueChange = [this]
@@ -1309,10 +1310,10 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Metronome accent grouping ----
     sigBox.setTooltip ("Time signature - which click is accented as the bar's first beat");
-    sigBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF2A2A2A));
-    sigBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFCECECE));
-    sigBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0xFF555555));
-    sigBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF888888));
+    sigBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+    sigBox.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+    sigBox.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+    sigBox.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xA6F5F9F8));
     {
         const auto choices = timeSigChoices();
         for (int i = 0; i < choices.size(); ++i)
@@ -1332,27 +1333,27 @@ inline SeqControlPanel::SeqControlPanel()
     };
     addAndMakeVisible (sigBox);
 
-    eraseButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A3A1A));
-    eraseButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFE0D0B0));
+    eraseButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+    eraseButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     eraseButton.setTooltip ("Erase the recorded steps - keeps tempo, bars, signature, "
                             "levels and sounds");
     eraseButton.onClick = [this] { if (onEraseRequested) onEraseRequested(); };
     addAndMakeVisible (eraseButton);
 
-    undoButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF2A4A5A));
-    undoButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFC0E0F0));
+    undoButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+    undoButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     undoButton.setTooltip ("Undo the last sequencer edit (Erase / Reset / From Pads / Clear track)");
     undoButton.onClick = [this] { if (onUndoRequested) onUndoRequested(); };
     addAndMakeVisible (undoButton);
 
-    clearButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF5A2A2A));
-    clearButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFE0C0C0));
+    clearButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFFD9534F));
+    clearButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     clearButton.setTooltip ("Reset the whole sequencer: steps gone, 1 bar, 4/4, 120 BPM");
     clearButton.onClick = [this] { if (onClearRequested) onClearRequested(); };
     addAndMakeVisible (clearButton);
 
-    fromPadsButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF2A3A4A));
-    fromPadsButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFC0D0E0));
+    fromPadsButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+    fromPadsButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     fromPadsButton.setTooltip ("Start from pads: clear all tracks (blocks, steps and sounds) "
                                "and re-capture each track's sound from its pad.  Keeps tempo, "
                                "bars and signature.");
@@ -1361,8 +1362,8 @@ inline SeqControlPanel::SeqControlPanel()
 
     // ---- Tap tempo (same accumulator as the Rec tab) ----
     tapButton.setButtonText ("Tap");
-    tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF4A3A00));
-    tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+    tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+    tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     tapButton.setTooltip ("Tap tempo — shared with the Rec tab");
     tapButton.onClick = [this] { handleTap(); };
     addAndMakeVisible (tapButton);
@@ -1494,9 +1495,9 @@ inline void SeqControlPanel::setCountInActive (bool active, int totalBeats, doub
     else
     {
         setCountIn (countInBars);   // restore "Cnt N" text
-        countInButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
-        countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF444444));
-        bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+        countInButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
+        countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+        bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         countInButton.repaint();
         bpmLabel.repaint();
         stopTimer();   // the playhead timer is re-armed by setTransportState() when playing
@@ -1600,7 +1601,7 @@ inline void SeqControlPanel::showClipEditor (int row, int blockIdx)
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (ed);
     o.dialogTitle = "Block — Track " + juce::String (row + 1);
-    o.dialogBackgroundColour = juce::Colour (0xFFCECECE);
+    o.dialogBackgroundColour = juce::Colour (0xFFF5F9F8);
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
     o.resizable = false;
@@ -1615,10 +1616,10 @@ inline void SeqControlPanel::refreshMode()
 
     modeButton.setButtonText (seqModeName (pattern->mode));
 
-    juce::Colour modeCol (0xFF2A5A8A);   // Live
-    if (pattern->locked)                       modeCol = juce::Colour (0xFF6A5000);
-    else if (pattern->mode == SeqMode::Record) modeCol = juce::Colour (0xFF9E2B2B);
-    else if (pattern->mode == SeqMode::Arrange) modeCol = juce::Colour (0xFF2F6B4F);
+    juce::Colour modeCol (0xFF001C1C);   // Live
+    if (pattern->locked)                       modeCol = juce::Colour (0xFF001C1C);
+    else if (pattern->mode == SeqMode::Record) modeCol = juce::Colour (0xFFD9534F);
+    else if (pattern->mode == SeqMode::Arrange) modeCol = juce::Colour (0xFF001C1C);
 
     modeButton.setColour (juce::TextButton::buttonColourId,  modeCol);
     modeButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
@@ -1671,15 +1672,15 @@ inline void SeqControlPanel::timerCallback()
         if (countInBlinkOn)
         {
             // White flash with a black countdown number.
-            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFFFFFFFF));
-            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFF000000));
-            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFFFFFFF));
+            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF00E676));
+            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFF021A1A));
+            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         }
         else
         {
-            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF444444));
-            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFFFFFFF));
-            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFCECECE));
+            countInButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+            countInButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+            bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
         }
 
         // Countdown: show the remaining beats (4,3,2,1).
@@ -1742,11 +1743,13 @@ inline void SeqControlPanel::handleTap()
     tap.addTap (juce::Time::currentTimeMillis());
 
     // Flash the button orange, like the Rec tab's.
-    tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFFB87800));
+    tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF00E676));
+    tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
     juce::Timer::callAfterDelay (120, [sp = juce::Component::SafePointer<SeqControlPanel>(this)]
     {
         if (sp != nullptr)
-            sp->tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF4A3A00));
+            sp->tapButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+            sp->tapButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
     });
 
     const double bpm = tap.getBpm();
@@ -1922,7 +1925,7 @@ inline void SeqControlPanel::resized()
 
 inline void SeqControlPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xFF1B1B1B));
+    g.fillAll (juce::Colour (0xFF001C1C));
 }
 
 //==============================================================================
@@ -1955,19 +1958,19 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     const int loopW  = steps * sw;
     const int height = SeqPattern::kTracks * rowH;
 
-    g.fillAll (juce::Colour (0xFF1B1B1B));
+    g.fillAll (juce::Colour (0xFF021A1A));
 
-    // Row backgrounds (alternating) + hit cells.
+    // Row backgrounds (alternating richBlack/darkGreen) + hit cells.
     for (int r = 0; r < SeqPattern::kTracks; ++r)
     {
         const int y = r * rowH;
-        g.setColour ((r % 2) ? juce::Colour (0xFF202020) : juce::Colour (0xFF252525));
+        g.setColour ((r % 2) ? juce::Colour (0xFF001C1C) : juce::Colour (0xFF021A1A));
         g.fillRect (0, y, loopW, rowH);
 
         // Dimmed overhang: hits kept here are stored but outside the loop.
         if (shown > steps)
         {
-            g.setColour (juce::Colour (0xFF141414));
+            g.setColour (juce::Colour (0xFF021A1A));
             g.fillRect (loopW, y, width - loopW, rowH);
         }
 
@@ -1988,7 +1991,7 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
 
             const float v = juce::jlimit (0.0f, 1.0f, h.velocity);
             const float bright = 0.35f + 0.65f * v;
-            auto col = juce::Colour (0xFF00CF7F).withMultipliedBrightness (bright);
+            auto col = juce::Colour (0xFF00E676).withMultipliedBrightness (bright);
             if (tr.mute) col = col.withSaturation (0.15f);
 
             const float drawStart = juce::jmax (0.0f, startX);
@@ -2041,10 +2044,10 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
         const bool isBar  = (s % spb) == 0;
         const bool isBeat = (s % juce::jmax (1, spb / 4)) == 0;
 
-        if (s > steps)        g.setColour (juce::Colour (0xFF232323));
-        else if (isBar)       g.setColour (juce::Colour (0xFF5A5A5A));
-        else if (isBeat)      g.setColour (juce::Colour (0xFF3E3E3E));
-        else                  g.setColour (juce::Colour (0xFF2E2E2E));
+        if (s > steps)        g.setColour (juce::Colour (0x4000E676));
+        else if (isBar)       g.setColour (juce::Colour (0x6600E676));
+        else if (isBeat)      g.setColour (juce::Colour (0x4000E676));
+        else                  g.setColour (juce::Colour (0x2600E676));
 
         g.drawVerticalLine (x, 0.0f, (float) height);
     }
@@ -2052,12 +2055,12 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     // The loop end — the boundary those dimmed notes sit beyond.
     if (shown > steps)
     {
-        g.setColour (juce::Colour (0xFFB87800));
+        g.setColour (juce::Colour (0xFF00E676));
         g.fillRect (loopW - 1, 0, 2, height);
     }
 
     // Horizontal row separators.
-    g.setColour (juce::Colour (0xFF2E2E2E));
+    g.setColour (juce::Colour (0x4000E676));
     for (int r = 1; r < SeqPattern::kTracks; ++r)
         g.drawHorizontalLine (r * rowH, 0.0f, (float) width);
 
@@ -2065,9 +2068,9 @@ inline void SeqControlPanel::GridCanvas::paint (juce::Graphics& g)
     if (playheadColumn >= 0 && playheadColumn < steps)
     {
         const int x = playheadColumn * sw;
-        g.setColour (juce::Colour (0x33FFFFFF));
+        g.setColour (juce::Colour (0x3300E676));
         g.fillRect (x, 0, sw, height);
-        g.setColour (juce::Colour (0xAAFFFFFF));
+        g.setColour (juce::Colour (0xCC00E676));
         g.drawVerticalLine (x, 0.0f, (float) height);
     }
 }
@@ -2358,7 +2361,7 @@ inline int SeqControlPanel::HeaderCanvas::rowAt (int y) const
 
 inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xFF161616));
+    g.fillAll (juce::Colour (0xFF021A1A));
     if (pattern == nullptr) return;
 
     const int w = getWidth();
@@ -2373,11 +2376,11 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
         const auto& tr = pattern->tracks[r];
         const bool selectedRow = false;
 
-        g.setColour ((r % 2) ? juce::Colour (0xFF1C1C1C) : juce::Colour (0xFF212121));
+        g.setColour ((r % 2) ? juce::Colour (0xFF001C1C) : juce::Colour (0xFF021A1A));
         g.fillRect (0, y, w, rowH);
 
         // Number
-        g.setColour (juce::Colour (0xFF9A9A9A));
+        g.setColour (juce::Colour (0xFFF5F9F8));
         g.setFont (numFont);
         g.drawText (juce::String (r + 1),
                     juce::Rectangle<int> (0, y, kNumW, rowH),
@@ -2415,18 +2418,18 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
 
         if (editing)
         {
-            g.setColour (juce::Colour (0xFF3A8FE0));
+            g.setColour (juce::Colour (0xFF00E676));
             g.fillRect (kNumW - 3, y + 2, 2, rowH - 4);
         }
 
         if (hasBlocks)
         {
-            g.setColour (juce::Colour (0xFFB87800));   // orange tick for arrangement blocks
+            g.setColour (juce::Colour (0xFF00E676));   // orange tick for arrangement blocks
             g.fillRect (kNumW - 1, y + 2, 2, rowH - 4);
         }
 
-        g.setColour (editing ? juce::Colour (0xFF8FC4FF)
-                             : (captured ? juce::Colour (0xFFCFCFCF) : juce::Colour (0xFF6E6E6E)));
+        g.setColour (editing ? juce::Colour (0xFF00E676)
+                             : (captured ? juce::Colour (0xFFF5F9F8) : juce::Colour (0xBFF5F9F8)));
         g.setFont (nameFont);
         g.drawText ((name.isEmpty() ? juce::String ("-") : name) + clipTag,
                     juce::Rectangle<int> (kNumW, y, nameW - 2, rowH),
@@ -2434,9 +2437,9 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
 
         // Volume (drag to adjust)
         const int volX = w - kVolW - kPanW - kSoloW - kMuteW - kMenuW;
-        g.setColour (juce::Colour (0xFF2E2E2E));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRect (volX + 1, y + 2, kVolW - 4, rowH - 4);
-        g.setColour (tr.volume >= 0.999f ? juce::Colour (0xFF8A8A8A) : juce::Colour (0xFF00CF7F));
+        g.setColour (tr.volume >= 0.999f ? juce::Colour (0xFFF5F9F8) : juce::Colour (0xFF00E676));
         g.setFont (nameFont);
         g.drawText (juce::String (juce::roundToInt (tr.volume * 100.0f)) + "%",
                     juce::Rectangle<int> (volX, y, kVolW, rowH),
@@ -2444,10 +2447,10 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
 
         // Pan (drag up/down to adjust; double-click to centre)
         const int panX = w - kPanW - kSoloW - kMuteW - kMenuW;
-        g.setColour (juce::Colour (0xFF2E2E2E));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRect (panX + 1, y + 2, kPanW - 4, rowH - 4);
-        g.setColour (tr.pan == 0.0f ? juce::Colour (0xFF8A8A8A)
-                                    : juce::Colour (0xFF4DB8FF));
+        g.setColour (tr.pan == 0.0f ? juce::Colour (0xFFF5F9F8)
+                                    : juce::Colour (0xFF00E676));
         g.setFont (nameFont);
         {
             juce::String panLabel = "C";
@@ -2460,32 +2463,32 @@ inline void SeqControlPanel::HeaderCanvas::paint (juce::Graphics& g)
 
         // Solo
         const int soloX = w - kSoloW - kMuteW - kMenuW;
-        g.setColour (tr.solo ? juce::Colour (0xFFD8B020) : juce::Colour (0xFF303030));
+        g.setColour (tr.solo ? juce::Colour (0xFF00E676) : juce::Colour (0xFF001C1C));
         g.fillRect (soloX + 1, y + 2, kSoloW - 3, rowH - 4);
-        g.setColour (tr.solo ? juce::Colour (0xFF111111) : juce::Colour (0xFFDDDDDD));
+        g.setColour (tr.solo ? juce::Colour (0xFF021A1A) : juce::Colour (0xFFF5F9F8));
         g.setFont (nameFont);
         g.drawText ("S", juce::Rectangle<int> (soloX, y, kSoloW, rowH),
                     juce::Justification::centred, false);
 
         // Mute
         const int muteX = w - kMuteW - kMenuW;
-        g.setColour (tr.mute ? juce::Colour (0xFFCC4444) : juce::Colour (0xFF303030));
+        g.setColour (tr.mute ? juce::Colour (0xFF00E676) : juce::Colour (0xFF001C1C));
         g.fillRect (muteX + 1, y + 2, kMuteW - 3, rowH - 4);
-        g.setColour (juce::Colour (0xFFDDDDDD));
+        g.setColour (tr.mute ? juce::Colour (0xFF021A1A) : juce::Colour (0xFFF5F9F8));
         g.setFont (nameFont);
         g.drawText ("M", juce::Rectangle<int> (muteX, y, kMuteW, rowH),
                     juce::Justification::centred, false);
 
         // Per-row options ("O") — opens the track context menu with one tap.
         const int menuX = w - kMenuW;
-        g.setColour (juce::Colour (0xFF242424));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRect (menuX + 1, y + 2, kMenuW - 3, rowH - 4);
-        g.setColour (juce::Colour (0xFFCECECE));
+        g.setColour (juce::Colour (0xFFF5F9F8));
         g.setFont (nameFont);
         g.drawText ("O", juce::Rectangle<int> (menuX, y, kMenuW, rowH),
                     juce::Justification::centred, false);
 
-        g.setColour (juce::Colour (0xFF2E2E2E));
+        g.setColour (juce::Colour (0x4000E676));
         g.drawHorizontalLine (y + rowH - 1, 0.0f, (float) w);
     }
 }
@@ -2645,7 +2648,7 @@ inline void SeqControlPanel::HeaderCanvas::mouseDoubleClick (const juce::MouseEv
 //==============================================================================
 inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xFF141414));
+    g.fillAll (juce::Colour (0xFF021A1A));
     if (pattern == nullptr) return;
 
     const auto font = juce::Font (juce::FontOptions (9.0f, juce::Font::bold));
@@ -2662,13 +2665,13 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
             const int x = b * bw - scrollX;
             if (x + bw < 0 || x > getWidth()) continue;
 
-            g.setColour (juce::Colour (0xFF8A8A8A));
+            g.setColour (juce::Colour (0xFFF5F9F8));
             g.drawText (juce::String (b + 1),
                         juce::Rectangle<int> (x + 2, 0, bw * 2, kRulerH),
                         juce::Justification::centredLeft, false);
         }
 
-        g.setColour (juce::Colour (0xFF333333));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
         return;
     }
@@ -2686,13 +2689,13 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
         const int x0 = steps * sw - scrollX;
         const int w  = (shown - steps) * sw;
 
-        g.setColour (juce::Colour (0xFF221703));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRect (x0, 0, w, kRulerH);
 
-        g.setColour (juce::Colour (0xFFB87800));
+        g.setColour (juce::Colour (0xFF00E676));
         g.fillRect (x0 - 1, 0, 2, kRulerH);
 
-        g.setColour (juce::Colour (0xFF8A6A2A));
+        g.setColour (juce::Colour (0xFF00E676));
         g.drawText ("outside loop (" + juce::String (pattern->hitsPastLoop()) + ")",
                     juce::Rectangle<int> (x0 + 4, 0, juce::jmax (1, w - 4), kRulerH),
                     juce::Justification::centredLeft, false);
@@ -2705,18 +2708,18 @@ inline void SeqControlPanel::Ruler::paint (juce::Graphics& g)
 
         if (s % spb == 0)
         {
-            g.setColour (juce::Colour (0xFF8A8A8A));
+            g.setColour (juce::Colour (0xFFF5F9F8));
             g.drawText (juce::String (s / spb + 1),
                         juce::Rectangle<int> (x + 2, 0, sw * 2, kRulerH),
                         juce::Justification::centredLeft, false);
         }
         else if (s % spBeat == 0)
         {
-            g.setColour (juce::Colour (0xFF4A4A4A));
+            g.setColour (juce::Colour (0x6600E676));
             g.fillRect (x, kRulerH - 4, 1, 4);
         }
     }
 
-    g.setColour (juce::Colour (0xFF333333));
+    g.setColour (juce::Colour (0xFF001C1C));
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 }

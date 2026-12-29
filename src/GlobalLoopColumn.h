@@ -143,7 +143,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         // Column background
-        g.setColour (juce::Colour (0xFF1A1A1A));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
 
         for (int i = 0; i < kNumSlots; ++i)
@@ -151,37 +151,47 @@ public:
             const auto r = slotBounds[i];
             if (r.isEmpty()) continue;
 
-            // Fill
+            // Fill — exclusive idle / selected / hit pad states.
+            const bool selected = (i == selectedSlot)
+                                  || slotStates[i] == SlotState::SelectedIdle
+                                  || slotStates[i] == SlotState::SelectedPlaying;
+            const bool playing = slotStates[i] == SlotState::Playing
+                                 || slotStates[i] == SlotState::SelectedPlaying;
             juce::Colour bg;
             if (flashActive[i])
-            {
-                bg = juce::Colour (0xFFFFFFFF);
-            }
+                bg = Theme::padHitFill();
+            else if (playing)
+                bg = Theme::padHitFill();
+            else if (selected)
+                bg = Theme::padSelectedFill();
             else
+                bg = slotStates[i] == SlotState::Loaded ? Theme::darkGreen()
+                                                         : Theme::richBlack();
+
+            if (playing)
             {
-                switch (slotStates[i])
-                {
-                    case SlotState::Empty:           bg = juce::Colour (0xFF2A2A2A); break;
-                    case SlotState::Loaded:          bg = juce::Colour (0xFF4A4A4A); break;
-                    case SlotState::Playing:         bg = juce::Colour (0xFF006622); break;
-                    case SlotState::SelectedIdle:    bg = juce::Colour (0xFF441166); break;
-                    case SlotState::SelectedPlaying: bg = juce::Colour (0xFF006622); break;
-                }
+                juce::Path glow;
+                glow.addRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f);
+                g.setColour (Theme::padHitFill().withAlpha (0.35f));
+                g.strokePath (glow, juce::PathStrokeType (6.0f));
             }
 
             g.setColour (bg);
             g.fillRoundedRectangle (r.toFloat(), 3.0f);
 
-            // Border — purple when selected, near-black otherwise
-            const bool selected = (i == selectedSlot);
-            g.setColour (selected ? juce::Colour (0xFFCC44FF)
-                                  : juce::Colour (0xFF0A0A0A));
-            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f, selected ? 1.5f : 1.0f);
+            g.setColour (playing ? Theme::padHitBorder()
+                                 : selected ? Theme::padSelectedBorder()
+                                            : Theme::padIdleBorder());
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f,
+                                    playing ? 2.5f : selected ? 2.0f : 1.0f);
+
+            const juce::Colour textCol = selected && ! playing ? Theme::padSelectedText()
+                                                               : Theme::antiFlashWhite();
 
             if (!flashActive[i])
             {
                 // Slot label "G1"…"G5"
-                g.setColour (juce::Colour (0xFF888888));
+                g.setColour (textCol.withAlpha (selected || playing ? 1.0f : 0.75f));
                 g.setFont (juce::Font (8.5f, juce::Font::bold));
                 g.drawText ("G" + juce::String (i + 1),
                             r.reduced (3, 2).removeFromTop (11),
@@ -190,7 +200,7 @@ public:
                 // Sample name — truncated to fit
                 if (slotNames[i].isNotEmpty())
                 {
-                    g.setColour (juce::Colour (0xFFCECECE));
+                    g.setColour (textCol.withAlpha (selected || playing ? 1.0f : 0.70f));
                     g.setFont (juce::Font (7.5f));
                     auto nameR = r.reduced (3, 2);
                     nameR.removeFromTop (12);
@@ -198,10 +208,9 @@ public:
                 }
 
                 // Green dot = looping
-                if (slotStates[i] == SlotState::Playing
-                 || slotStates[i] == SlotState::SelectedPlaying)
+                if (playing)
                 {
-                    g.setColour (juce::Colour (0xFF00FF88));
+                    g.setColour (Theme::padHitText());
                     g.fillEllipse ((float)(r.getRight() - 8),
                                    (float)(r.getY()    + 3), 5.0f, 5.0f);
                 }
@@ -408,7 +417,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.setColour (juce::Colour (0xFF1A1A1A));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
 
         for (int i = 0; i < kNumSlots; ++i)
@@ -416,22 +425,30 @@ public:
             const auto r = slotBounds[i];
             if (r.isEmpty()) continue;
 
-            juce::Colour bg;
-            switch (states[i])
+            const bool selected = (states[i] == SlotState::Active);
+            const bool playing  = (states[i] == SlotState::Playing);
+            juce::Colour bg = playing  ? Theme::padHitFill()
+                            : selected ? Theme::padSelectedFill()
+                            : states[i] == SlotState::Filled ? Theme::darkGreen()
+                                                              : Theme::richBlack();
+            if (playing)
             {
-                case SlotState::Empty:   bg = juce::Colour (0xFF2A2A2A); break;
-                case SlotState::Filled:  bg = juce::Colour (0xFF4A4A4A); break;
-                case SlotState::Active:  bg = juce::Colour (0xFF3A3050); break;
-                case SlotState::Playing: bg = juce::Colour (0xFF006622); break;
+                juce::Path glow;
+                glow.addRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f);
+                g.setColour (Theme::padHitFill().withAlpha (0.35f));
+                g.strokePath (glow, juce::PathStrokeType (6.0f));
             }
             g.setColour (bg);
             g.fillRoundedRectangle (r.toFloat(), 3.0f);
 
-            const bool isActive = (states[i] == SlotState::Active || states[i] == SlotState::Playing);
-            g.setColour (isActive ? juce::Colour (0xFFCC44FF) : juce::Colour (0xFF0A0A0A));
-            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f, isActive ? 1.5f : 1.0f);
+            g.setColour (playing ? Theme::padHitBorder()
+                                 : selected ? Theme::padSelectedBorder()
+                                            : Theme::padIdleBorder());
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 3.0f,
+                                    playing ? 2.5f : selected ? 2.0f : 1.0f);
 
-            g.setColour (juce::Colour (0xFF9A9A9A));
+            g.setColour (selected && ! playing ? Theme::padSelectedText()
+                                               : Theme::antiFlashWhite());
             g.setFont (juce::Font (9.0f, juce::Font::bold));
             g.drawText (juce::String (i + 1),
                         r.reduced (3, 2).removeFromTop (12),
@@ -440,7 +457,8 @@ public:
             // Song mode: show the slot's position in the song order.
             if (mode == LauncherMode::Song && songOrder[i] > 0)
             {
-                g.setColour (juce::Colour (0xFFFFD24A));
+                g.setColour (selected && ! playing ? Theme::padSelectedText()
+                                                   : Theme::bangladGreen());
                 g.setFont (juce::Font (10.0f, juce::Font::bold));
                 g.drawText (juce::String (songOrder[i]),
                             r.reduced (3, 2).removeFromBottom (14),

@@ -14,9 +14,9 @@ public:
     {
         styleButton.setButtonText ("EQ");
         styleButton.setColour (juce::TextButton::buttonColourId,
-                               juce::Colour (0xFF1a1a2e));
+                               juce::Colour (0xFF001C1C));
         styleButton.setColour (juce::TextButton::textColourOffId,
-                               juce::Colour (0xFFe040e0));
+                               juce::Colour (0xFF00E676));
         styleButton.onClick = [this] { toggleStyle(); };
         addAndMakeVisible (styleButton);
 
@@ -24,9 +24,9 @@ public:
         sensitivityKnob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         sensitivityKnob.setRange (0.1, 15.0, 0.01);
         sensitivityKnob.setValue (1.0, juce::dontSendNotification);
-        sensitivityKnob.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xFFe040e0));
-        sensitivityKnob.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xFF0A0A0A));
-        sensitivityKnob.setColour (juce::Slider::thumbColourId, juce::Colour (0xFFFFFFFF));
+        sensitivityKnob.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xFF001C1C));
+        sensitivityKnob.setColour (juce::Slider::rotarySliderOutlineColourId, juce::Colour (0xFF00E676));
+        sensitivityKnob.setColour (juce::Slider::thumbColourId, juce::Colour (0xFFF5F9F8));
         sensitivityKnob.setTooltip ("Visualizer Sensitivity");
         sensitivityKnob.onValueChange = [this]
         {
@@ -38,15 +38,16 @@ public:
 
         sensLabel.setText ("SENS", juce::dontSendNotification);
         sensLabel.setJustificationType (juce::Justification::centred);
-        sensLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFe040e0));
+        sensLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
         sensLabel.setFont (juce::Font (11.0f));
         addAndMakeVisible (sensLabel);
 
         // Master EQ enable toggle (only shown in the EQ view).
         eqToggleButton.setClickingTogglesState (true);
-        eqToggleButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF3A3A3A));
-        eqToggleButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFFF4466));
-        eqToggleButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFCECECE));
+        eqToggleButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
+        eqToggleButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
+        eqToggleButton.setColour (juce::TextButton::textColourOffId,  juce::Colour (0xFFF5F9F8));
+        eqToggleButton.setColour (juce::TextButton::textColourOnId,   juce::Colour (0xFF021A1A));
         eqToggleButton.setColour (juce::TextButton::textColourOnId,   juce::Colours::white);
         eqToggleButton.setToggleState (true, juce::dontSendNotification);
         eqToggleButton.onClick = [this]
@@ -58,8 +59,8 @@ public:
         };
         addAndMakeVisible (eqToggleButton);
 
-        eqResetButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A4A4A));
-        eqResetButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+        eqResetButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFFD9534F));
+        eqResetButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
         eqResetButton.setTooltip ("Reset the master EQ to flat (100/1k/8k Hz, 0 dB, Bell)");
         eqResetButton.onClick = [this]
         {
@@ -78,8 +79,8 @@ public:
         };
         addAndMakeVisible (eqResetButton);
 
-        eqShapeButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF2A2A2A));
-        eqShapeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFE040A0));
+        eqShapeButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+        eqShapeButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
         eqShapeButton.setTooltip ("Filter shape of the selected band: Low Cut, Low Shelf, Bell, Notch, High Shelf, High Cut");
         eqShapeButton.onClick = [this]
         {
@@ -182,7 +183,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xFF050510));
+        g.fillAll (juce::Colour (0xFF001C1C));
         switch (currentStyle)
         {
             case Style::EqMaster:      drawEqMaster (g);       break;
@@ -384,18 +385,18 @@ private:
         auto area = getLocalBounds().toFloat().reduced (6.0f);
         auto plot = eqPlot();
 
-        g.setColour (juce::Colour (0xFF0D0D0D));
+        g.setColour (juce::Colour (0xFF021A1A));
         g.fillRect (plot);
-        g.setColour (juce::Colour (0xFF333333));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.drawRect (plot, 1.0f);
 
         // Gain grid (+24 … -24 dB), same scale as the per-pad EQ graph.
         for (float db = kEqMaxDb; db >= kEqMinDb - 0.1f; db -= 12.0f)
         {
             const float y = eqYForDb (plot, db);
-            g.setColour (std::abs (db) < 0.1f ? juce::Colour (0xFF555555) : juce::Colour (0xFF2E2E2E));
+            g.setColour (std::abs (db) < 0.1f ? juce::Colour (0x6600E676) : juce::Colour (0xFF001C1C));
             g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
-            g.setColour (juce::Colour (0xFFBBBBBB));
+            g.setColour (juce::Colour (0xFFF5F9F8));
             g.setFont (juce::Font (9.0f));
             g.drawText ((db > 0.0f ? "+" : "") + juce::String ((int) db) + " dB",
                         (int) area.getX(), (int) y - 6, 34, 12,
@@ -406,9 +407,9 @@ private:
         for (float f : { 100.0f, 1000.0f, 10000.0f })
         {
             const float x = eqXForHz (plot, f);
-            g.setColour (juce::Colour (0xFF2E2E2E));
+            g.setColour (juce::Colour (0xFF001C1C));
             g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
-            g.setColour (juce::Colour (0xFFBBBBBB));
+            g.setColour (juce::Colour (0xFFF5F9F8));
             g.setFont (juce::Font (9.0f));
             g.drawText (f >= 1000.0f ? juce::String (f / 1000.0f, 0) + "k" : juce::String ((int) f),
                         (int) x - 20, (int) plot.getBottom() + 2, 40, 12,
@@ -432,7 +433,7 @@ private:
                 if (px == 0) spectrum.startNewSubPath (x, y);
                 else         spectrum.lineTo (x, y);
             }
-            g.setColour (juce::Colour (0x33AAAAAA));
+            g.setColour (juce::Colour (0x33F5F9F8));
             g.strokePath (spectrum, juce::PathStrokeType (1.0f));
         }
 
@@ -445,9 +446,9 @@ private:
             eqCurvePlot  = plot;
         }
 
-        g.setColour (juce::Colour (eqEnabled ? 0x22FF4466 : 0x15885566));
+        g.setColour (juce::Colour (eqEnabled ? 0x2200E676 : 0x1500E676));
         g.fillPath (eqFillPath);
-        g.setColour (juce::Colour (eqEnabled ? 0xFFFF4466 : 0xFF885566));
+        g.setColour (juce::Colour (eqEnabled ? 0xFF00E676 : 0xFF00E676));
         g.strokePath (eqCurvePath, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved,
                                                          juce::PathStrokeType::rounded));
 
@@ -458,7 +459,7 @@ private:
             const float y = eqYForDb (plot, eqGain[(size_t) i]);
             const bool  active = (i == activeBand);
 
-            g.setColour (juce::Colour (active ? 0xFF44E8FF : 0xFF00CFFF));
+            g.setColour (juce::Colour (active ? 0xFF00E676 : 0xFF00E676));
             g.fillEllipse (x - 9.0f, y - 9.0f, 18.0f, 18.0f);
             g.setColour (juce::Colours::black);
             g.setFont (juce::Font (11.0f, juce::Font::bold));
@@ -467,7 +468,7 @@ private:
                         juce::Justification::centred);
         }
 
-        g.setColour (juce::Colour (0xFFBBBBBB));
+        g.setColour (juce::Colour (0xFFF5F9F8));
         g.setFont (juce::Font (10.0f));
         g.drawText ("MASTER EQ", (int) plot.getX() + 6, (int) plot.getY() + 4, 120, 14,
                     juce::Justification::left);
@@ -622,7 +623,7 @@ private:
         }
 
         // Baseline.
-        g.setColour (juce::Colour (0xFF22223A));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRect (0.0f, baseY, w, 2.0f);
     }
 

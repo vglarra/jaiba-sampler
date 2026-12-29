@@ -121,18 +121,32 @@ public:
         juce::Colour fill;
         switch (currentState)
         {
-            case State::Empty:     fill = juce::Colour (0xFF3A3A3A); break;
-            case State::Loaded:    fill = juce::Colour (0xFF3A3A3A); break;
-            case State::Selected:  fill = juce::Colour (0xB3BE72FF); break;
-            case State::Triggered: fill = juce::Colour (0xCCFF0B8F); break;
+            case State::Empty:     fill = Theme::richBlack(); break;
+            case State::Loaded:    fill = Theme::darkGreen(); break;
+            case State::Selected:  fill = Theme::padSelectedFill(); break;
+            case State::Triggered: fill = Theme::padHitFill(); break;
         }
         if (isHovered && currentState != State::Triggered)
             fill = fill.brighter (0.12f);
 
+        if (currentState == State::Triggered)
+        {
+            // Saturated fuchsia hit + bright outer glow (pads only).
+            g.setColour (Theme::padHitFill().withAlpha (0.50f));
+            g.strokePath (cachedPath, juce::PathStrokeType (10.0f));
+        }
+
         g.setColour (fill);
         g.fillPath (cachedPath);
-        g.setColour (juce::Colour (0xFFA7FFD9));
-        g.strokePath (cachedPath, juce::PathStrokeType (1.0f));
+
+        const juce::Colour border = currentState == State::Selected
+                                        ? Theme::padSelectedBorder()
+                                        : currentState == State::Triggered
+                                              ? Theme::padHitBorder()
+                                              : Theme::padIdleBorder();
+        g.setColour (border);
+        g.strokePath (cachedPath, juce::PathStrokeType (
+            currentState == State::Triggered ? 3.0f : currentState == State::Selected ? 2.0f : 1.0f));
 
         auto b = getLocalBounds().toFloat();
 
@@ -143,16 +157,20 @@ public:
             float dotR = 3.0f;
             if (currentState == State::Triggered)
             {
-                dotColour = juce::Colour (0xFFFF0B8F);
+                dotColour = Theme::padHitText();
             }
             else if (midiFreezeLocked)
             {
-                dotColour = juce::Colour (0xFF00CFFF);
+                dotColour = Theme::bangladGreen();
                 dotR = 4.5f;
+            }
+            else if (currentState == State::Selected)
+            {
+                dotColour = Theme::padSelectedText();
             }
             else
             {
-                dotColour = juce::Colour (0xFF888888);
+                dotColour = Theme::antiFlashWhite().withAlpha (0.50f);
             }
             g.setColour (dotColour);
             g.fillEllipse (b.getCentreX() - dotR, b.getCentreY() - dotR, dotR * 2.0f, dotR * 2.0f);
@@ -160,9 +178,10 @@ public:
 
         // Pad number: bottom-left on the top row, top-left on the bottom row.
         // Font scales with the pad height so the numbers stay readable when the
-        // rows are compacted.
+        // rows are compacted.  No yellow numbers.
         const float numSize = juce::jlimit (8.0f, 12.0f, b.getHeight() * 0.40f);
-        g.setColour (juce::Colour (0xFFFFDD44));
+        g.setColour (currentState == State::Selected ? Theme::padSelectedText()
+                                                     : Theme::antiFlashWhite());
         g.setFont (juce::Font (numSize, juce::Font::bold));
         const int numH = (int) numSize + 2;
         const int numY = (direction == Direction::Down) ? (int) b.getBottom() - numH - 1
@@ -177,7 +196,10 @@ public:
             if (dn.isEmpty()) dn = sampleName;
             if (dn.length() > 18) dn = dn.substring (0, 15) + "...";
 
-            g.setColour (juce::Colours::white);
+            g.setColour (currentState == State::Selected ? Theme::padSelectedText()
+                                                         : currentState == State::Triggered
+                                                               ? Theme::padHitText()
+                                                               : Theme::antiFlashWhite().withAlpha (0.70f));
             const float nameSize = juce::jlimit (7.0f, 9.0f, b.getHeight() * 0.28f);
             g.setFont (juce::Font (nameSize));
 
@@ -192,8 +214,8 @@ public:
         // Track-edit "borrowed pad" — red blinking border.
         if (trackEditActive)
         {
-            g.setColour (trackEditBlinkOn ? juce::Colour (0xFFFF3030)
-                                          : juce::Colour (0x55802020));
+            g.setColour (trackEditBlinkOn ? Theme::bangladGreen()
+                                          : Theme::bangladGreen().withAlpha (0.40f));
             g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 6.0f, 3.0f);
         }
     }
@@ -499,13 +521,13 @@ public:
     GlobalControlsBar()
     {
         bankUpBtn.setButtonText ("UP");
-        bankUpBtn.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A4A4A));
-        bankUpBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+        bankUpBtn.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+        bankUpBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
         addAndMakeVisible (bankUpBtn);
 
         bankLabel.setJustificationType (juce::Justification::centred);
-        bankLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF1E1E1E));
-        bankLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFF4BFF7A));
+        bankLabel.setColour (juce::Label::backgroundColourId, juce::Colour (0xFF001C1C));
+        bankLabel.setColour (juce::Label::textColourId,       juce::Colour (0xFF00E676));
         bankLabel.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
         // Long kit names shrink to fit instead of being clipped mid-word.
         bankLabel.setMinimumHorizontalScale (0.6f);
@@ -513,8 +535,8 @@ public:
         addAndMakeVisible (bankLabel);
 
         bankDownBtn.setButtonText ("Down");
-        bankDownBtn.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF4A4A4A));
-        bankDownBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFCECECE));
+        bankDownBtn.setColour (juce::TextButton::buttonColourId,  juce::Colour (0xFF001C1C));
+        bankDownBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFFF5F9F8));
         bankDownBtn.setEnabled (false);
         addAndMakeVisible (bankDownBtn);
 
@@ -532,8 +554,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xFF1E1E1E));
-        g.setColour (juce::Colour (0xFF3A3A3A));
+        g.fillAll (juce::Colour (0xFF001C1C));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float)getWidth());
     }
 

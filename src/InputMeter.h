@@ -42,9 +42,9 @@ public:
     {
         const auto b = getLocalBounds().toFloat();
 
-        g.setColour (juce::Colour (0xFF141414));
+        g.setColour (juce::Colour (0xFF021A1A));
         g.fillRoundedRectangle (b, 3.0f);
-        g.setColour (juce::Colour (0xFF3A3A3A));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.0f);
 
         const float readoutW = juce::jmin (58.0f, b.getWidth() * 0.38f);
@@ -62,7 +62,7 @@ public:
 
         const auto font = juce::Font (juce::FontOptions (7.0f, juce::Font::bold));
         g.setFont (font);
-        g.setColour (juce::Colour (0xFF8A8A8A));
+        g.setColour (juce::Colour (0xA6F5F9F8));
         g.drawText ("L", (int) (b.getX() + padX), (int) top,
                     (int) labelW, (int) barH, juce::Justification::centredLeft, false);
         g.drawText ("R", (int) (b.getX() + padX), (int) (top + barH + gap),
@@ -77,7 +77,7 @@ public:
         else
             txt = (peak > 0.05f ? "+" : "") + juce::String (peak, 1) + " dB";
 
-        g.setColour (clipping ? juce::Colour (0xFFFF5252) : juce::Colour (0xFFCECECE));
+        g.setColour (juce::Colour (0xFFF5F9F8));
         g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
         g.drawText (txt, (int) (b.getRight() - readoutW - 2.0f), (int) b.getY(),
                     (int) readoutW, (int) b.getHeight(),
@@ -136,32 +136,32 @@ private:
     static void drawBar (juce::Graphics& g, float x, float y, float w, float h,
                          const ChannelState& s)
     {
-        g.setColour (juce::Colour (0xFF242424));
+        g.setColour (juce::Colour (0xFF001C1C));
         g.fillRoundedRectangle (x, y, w, h, 1.5f);
 
         const float frac = dbToNorm (s.displayDb);
         if (frac > 0.0f)
         {
-            juce::ColourGradient grad (juce::Colour (0xFF2ECC71), x, 0.0f,
-                                       juce::Colour (0xFFE74C3C), x + w, 0.0f, false);
-            grad.addColour (0.55, juce::Colour (0xFF2ECC71));
-            grad.addColour (0.70, juce::Colour (0xFFF1C40F));
-            grad.addColour (0.83, juce::Colour (0xFFF39C12));
-            grad.addColour (1.0,  juce::Colour (0xFFE74C3C));
+            juce::ColourGradient grad (juce::Colour (0xFF00E676).withAlpha (0.35f), x, 0.0f,
+                                       juce::Colour (0xFF00E676), x + w, 0.0f, false);
+            grad.addColour (0.55, juce::Colour (0xFF00E676));
+            grad.addColour (0.70, juce::Colour (0xFF00E676));
+            grad.addColour (0.83, juce::Colour (0xFF00E676));
+            grad.addColour (1.0,  juce::Colour (0xFF00E676));
             g.setGradientFill (grad);
             g.fillRoundedRectangle (x, y, w * frac, h, 1.5f);
         }
 
         // 0 dBFS reference line.
         const float zeroX = x + w * dbToNorm (0.0f);
-        g.setColour (juce::Colour (0x88FFFFFF));
+        g.setColour (juce::Colour (0x88F5F9F8));
         g.fillRect (zeroX, y, 1.0f, h);
 
         // Peak-hold marker.
         if (s.peakDb > -99.0f)
         {
             const float px = x + w * dbToNorm (s.peakDb);
-            g.setColour (juce::Colour (0xFFFFE066));
+            g.setColour (juce::Colour (0xFF00E676));
             g.fillRect (px - 1.0f, y, 2.0f, h);
         }
     }
