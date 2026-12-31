@@ -394,6 +394,72 @@ public:
         return (float) propertiesFile->getDoubleValue("looperVolume", 1.0);
     }
 
+    void saveLooperMidiChannel(int channel)
+    {
+        propertiesFile->setValue("looperMidiChannel", juce::jlimit(1, 16, channel));
+        flush();
+    }
+
+    int getLooperMidiChannel()
+    {
+        return juce::jlimit(1, 16, propertiesFile->getIntValue("looperMidiChannel", 16));
+    }
+
+    void saveLooperKnobMode(bool looperMode)
+    {
+        propertiesFile->setValue("looperKnobMode", looperMode);
+        flush();
+    }
+
+    bool getLooperKnobMode()
+    {
+        return propertiesFile->getBoolValue("looperKnobMode", false);
+    }
+
+    void saveLooperQuantize(bool enabled)
+    {
+        propertiesFile->setValue("looperQuantize", enabled);
+        flush();
+    }
+
+    bool getLooperQuantize()
+    {
+        return propertiesFile->getBoolValue("looperQuantize", false);
+    }
+
+    void saveLooperQuantizeMode(int mode)
+    {
+        propertiesFile->setValue("looperQuantizeMode", juce::jlimit(1, 3, mode));
+        flush();
+    }
+
+    int getLooperQuantizeMode()
+    {
+        return juce::jlimit(1, 3, propertiesFile->getIntValue("looperQuantizeMode", 1));
+    }
+
+    void saveLooperAfterOverdub(bool enabled)
+    {
+        propertiesFile->setValue("looperAfterOverdub", enabled);
+        flush();
+    }
+
+    bool getLooperAfterOverdub()
+    {
+        return propertiesFile->getBoolValue("looperAfterOverdub", false);
+    }
+
+    void saveLooperCountIn(bool enabled)
+    {
+        propertiesFile->setValue("looperCountIn", enabled);
+        flush();
+    }
+
+    bool getLooperCountIn()
+    {
+        return propertiesFile->getBoolValue("looperCountIn", false);
+    }
+
     // Rec tab monitor output route + volume (the Monitor toggle itself always
     // starts OFF at launch to avoid unexpected feedback).
     void saveRecMonitorRoute(int routeId)

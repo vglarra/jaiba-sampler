@@ -145,13 +145,13 @@ public:
         // Global loop pads — rendered with an empty MIDI buffer since their note-on
         // is injected directly into their Synthesiser (not via the MIDI collector).
         {
-            juce::MidiBuffer emptyMidi;
+            emptyMidiScratch.clear();
             for (int i = 0; i < kNumGlobalPads; ++i)
             {
                 auto& e = globalEngines[i];
                 if (e == nullptr)         continue;
                 if (e->muteOutput.load()) continue;
-                e->renderNextBlock(outputBuffer, emptyMidi, startSample, numSamples);
+                e->renderNextBlock(outputBuffer, emptyMidiScratch, startSample, numSamples);
             }
         }
 
@@ -358,8 +358,9 @@ private:
     int    lastBlockSize  = 0;
     double lastSampleRate = 0.0;
 
-    // Reused per-pad scratch buffer for the note filter in renderNextBlock.
+    // Reused per-pad scratch buffers in renderNextBlock.
     juce::MidiBuffer padMidiScratch;
+    juce::MidiBuffer emptyMidiScratch;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PadManager)
 };

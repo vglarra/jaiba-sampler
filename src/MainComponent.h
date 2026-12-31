@@ -456,7 +456,7 @@ private:
     void dropTargetPadWithCallback(int padIndex, std::function<void()> onDropComplete);
     void executeDropPad(int padIdx);  // runs the actual drop after file-disposition dialogs
 
-    // Looper tab (single stereo loop track).
+    // Looper tab (4 stereo loop tracks; selected track is used by transport).
     void looperStartRequested() override;
     void looperStopRequested() override;
     void looperPlayRequested() override;
@@ -472,12 +472,39 @@ private:
     void updateLooperUi();
     void applyLooperTempo(double bpm);
 
+    // New multi-track UI callbacks (SampleCard::Listener overrides).
+    void looperTrackSelected(int track) override;
+    void looperFeedbackChanged(float feedback) override;
+    void looperReverseRequested(bool reverse) override;
+    void looperDoubleLengthRequested() override;
+    void looperHalfLengthRequested() override;
+    void looperQuantizeChanged(bool enabled) override;
+    void looperQuantizeModeChanged(int mode) override;
+    void looperCountInChanged(bool enabled) override;
+    void looperLengthBarsChanged(int bars) override;
+    void looperTrackRecordRequested(int track) override;
+    void looperTrackOverdubRequested(int track) override;
+    void looperTrackPlayRequested(int track) override;
+    void looperTrackStopRequested(int track) override;
+    void looperTrackVolumeChanged(int track, float volume) override;
+    void looperTrackFeedbackChanged(int track, float feedback) override;
+    void looperTrackReverseChanged(int track, bool reverse) override;
+    void looperTrackDoubleRequested(int track) override;
+    void looperTrackHalfRequested(int track) override;
+    void looperMidiChannelChanged(int channel);
+    void looperKnobModeChanged(bool looperMode);
+    void handleLooperMidiMessage(const juce::MidiMessage& message);
+
     // Looper per-bank temp/named loop persistence + loading.
     juce::File ensureBankLooperKitFile(int bankIdx);
     bool writeBankLooperMetadata(int bankIdx);
     void saveLooperTempSnapshot(const juce::AudioBuffer<float>& snapshot, double sr,
                                 int bankIdx, int sourceMode, double bpm);
+    void saveLooperTempSnapshots(const std::array<juce::AudioBuffer<float>, LooperEngine::kNumTracks>& snapshots,
+                                 double sr, int bankIdx, int sourceMode, double bpm);
     void saveLooperTempForTake(const juce::AudioBuffer<float>& snapshot, double sr);
+    void saveLooperTempForTake(const std::array<juce::AudioBuffer<float>, LooperEngine::kNumTracks>& snapshots,
+                               double sr);
     void loadBankLoopNow(int bankIdx);
     void requestBankLoopLoad(int bankIdx);
     void processPendingLooperLoad();
@@ -489,15 +516,24 @@ private:
     void pushLooperUndoBaseline();
     void clearLooperUndoHistory();
 
+    static constexpr int kLooperMidiDefaultChannel = 16;
+    juce::String looperRelativePath(const juce::File& file, const juce::File& kitFile) const;
+    juce::File looperResolvePath(const juce::String& path, const juce::File& kitFile) const;
+    void recomputeLooperPeaks(int track);
+    void refreshLooperPeaksIfDirty();
+    int getLooperMasterTrack() const noexcept;
+    bool isLooperTransportIdle() const noexcept;
+    void saveLooperTempFromEngine (int bankIdx, double bpm);
+
     struct LooperHistoryEntry
     {
         juce::AudioBuffer<float> audio;
         double bpm = 0.0;
     };
-    std::vector<LooperHistoryEntry> looperUndoStack;
-    juce::AudioBuffer<float> looperOverdubBaseline;
-    double looperOverdubBaselineBpm = 0.0;
-    bool   looperOverdubBaselineValid = false;
+    std::vector<LooperHistoryEntry> looperUndoStack; // legacy, unused
+    juce::AudioBuffer<float> looperOverdubBaseline;  // legacy, unused
+    double looperOverdubBaselineBpm = 0.0;           // legacy, unused
+    bool   looperOverdubBaselineValid = false;       // legacy, unused
 
     //==============================================================================
     // MIDI Learn handling
@@ -1065,20 +1101,35 @@ private:
     LooperEngine looperEngine;
     juce::AudioBuffer<float> looperInputScratch { 2, 512 };
     juce::AudioBuffer<float> looperSamplerScratch { 2, 512 };
+    juce::MidiBuffer audioMidiMessages;
+    juce::MidiBuffer audioIncomingMidi;
     std::atomic<int>    looperSourceMode { LooperSourceMode::kDefault };
     std::atomic<double> looperDetectedBpm { 0.0 };
     bool  looperAnalysisPending = false;
     int   looperAnalysisToken   = 0;
-    int   looperLastRevision    = 0;
-    float looperVolume          = 1.0f; // playback level
+    float looperVolume          = 1.0f; // master loop playback level
+    int   looperSelectedTrack   = 0;
     int   looperRecordingBank   = 0;    // bank active when Loop Rec was pressed
     int   looperLiveBank        = -1;   // bank that owns the currently loaded/playing loop
     int   looperLiveKind        = 0;    // 0 none, 1 temp, 2 named
     int   looperLiveNamedIndex  = -1;   // index in owner bank's loops when kind == 2
     int   looperPendingLoadBank = -1;   // deferred bank loop load once stopped/idle
-    bool  looperOverdubActive   = false; // message-thread view of overdub toggle
-    bool  looperOverdubFinalizePending = false; // audio thread stopped writing; save temp
-    bool  looperStopAfterOverdubFinalize = false;
+    bool  looperOverdubActive   = false; // legacy UI mirror; engine state is authoritative
+    bool  looperOverdubFinalizePending = false; // legacy
+    bool  looperStopAfterOverdubFinalize = false; // legacy
+    std::array<int, LooperEngine::kNumTracks> looperLastRevision { -1, -1, -1, -1 };
+    std::array<double, LooperEngine::kNumTracks> looperTrackBpm { 0.0, 0.0, 0.0, 0.0 };
+    std::array<bool, LooperEngine::kNumTracks> looperPeaksDirty { true, true, true, true };
+    std::array<std::vector<WaveformPeakBin>, LooperEngine::kNumTracks> looperPeakBins;
+    bool  looperLoadInFlight = false;
+    int   looperLoadToken = 0;
+    int   looperLoadingBank = -1;
+    int   looperMidiChannel = kLooperMidiDefaultChannel;
+    int   looperQuantizeModePref = 1;
+    bool  knobHubLooperMode = false;
+    bool  looperPeaksDirtyAll = true;
+    bool  looperTempSavePending = false;
+    int   looperTempSaveToken = 0;
 
     // Cross-thread transport/click atomics
     std::atomic<bool>    metronomeStandalone { false };

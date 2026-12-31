@@ -1809,6 +1809,78 @@ juce::TextButton::ConnectedOnRight);
         {
             listeners.call([kind, index](Listener& l) { l.looperDeleteRequested(kind, index); });
         };
+        looperContent->onTrackSelected = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackSelected(track); });
+        };
+        looperContent->onFeedbackChanged = [this] (float feedback)
+        {
+            listeners.call([feedback](Listener& l) { l.looperFeedbackChanged(feedback); });
+        };
+        looperContent->onReverseToggled = [this] (bool reverse)
+        {
+            listeners.call([reverse](Listener& l) { l.looperReverseRequested(reverse); });
+        };
+        looperContent->onDoubleLength = [this]
+        {
+            listeners.call([](Listener& l) { l.looperDoubleLengthRequested(); });
+        };
+        looperContent->onHalfLength = [this]
+        {
+            listeners.call([](Listener& l) { l.looperHalfLengthRequested(); });
+        };
+        looperContent->onQuantizeToggled = [this] (bool enabled)
+        {
+            listeners.call([enabled](Listener& l) { l.looperQuantizeChanged(enabled); });
+        };
+        looperContent->onQuantizeModeChanged = [this] (int mode)
+        {
+            listeners.call([mode](Listener& l) { l.looperQuantizeModeChanged(mode); });
+        };
+        looperContent->onCountInToggled = [this] (bool enabled)
+        {
+            listeners.call([enabled](Listener& l) { l.looperCountInChanged(enabled); });
+        };
+        looperContent->onLoopLengthBarsChanged = [this] (int bars)
+        {
+            listeners.call([bars](Listener& l) { l.looperLengthBarsChanged(bars); });
+        };
+        looperContent->onTrackRecord = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackRecordRequested(track); });
+        };
+        looperContent->onTrackOverdub = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackOverdubRequested(track); });
+        };
+        looperContent->onTrackPlay = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackPlayRequested(track); });
+        };
+        looperContent->onTrackStop = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackStopRequested(track); });
+        };
+        looperContent->onTrackVolumeChanged = [this] (int track, float volume)
+        {
+            listeners.call([track, volume](Listener& l) { l.looperTrackVolumeChanged(track, volume); });
+        };
+        looperContent->onTrackFeedbackChanged = [this] (int track, float feedback)
+        {
+            listeners.call([track, feedback](Listener& l) { l.looperTrackFeedbackChanged(track, feedback); });
+        };
+        looperContent->onTrackReverseToggled = [this] (int track, bool reverse)
+        {
+            listeners.call([track, reverse](Listener& l) { l.looperTrackReverseChanged(track, reverse); });
+        };
+        looperContent->onTrackDouble = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackDoubleRequested(track); });
+        };
+        looperContent->onTrackHalf = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperTrackHalfRequested(track); });
+        };
         // Metronome controls on the Loop tab drive the same global metronome
         // as the Rec and Seq tabs.
         looperContent->onMetronomeToggled = [this] (bool on)
@@ -3760,6 +3832,25 @@ juce::TextButton::ConnectedOnRight);
         virtual void looperLoadRequested(int kind, int index) = 0;
         virtual void looperLoopSelected(int kind, int index) = 0;
         virtual void looperDeleteRequested(int kind, int index) = 0;
+
+        virtual void looperTrackSelected(int track) = 0;
+        virtual void looperFeedbackChanged(float feedback) = 0;
+        virtual void looperReverseRequested(bool reverse) = 0;
+        virtual void looperDoubleLengthRequested() = 0;
+        virtual void looperHalfLengthRequested() = 0;
+        virtual void looperQuantizeChanged(bool enabled) = 0;
+        virtual void looperQuantizeModeChanged(int mode) = 0;
+        virtual void looperCountInChanged(bool enabled) = 0;
+        virtual void looperLengthBarsChanged(int bars) = 0;
+        virtual void looperTrackRecordRequested(int track) = 0;
+        virtual void looperTrackOverdubRequested(int track) = 0;
+        virtual void looperTrackPlayRequested(int track) = 0;
+        virtual void looperTrackStopRequested(int track) = 0;
+        virtual void looperTrackVolumeChanged(int track, float volume) = 0;
+        virtual void looperTrackFeedbackChanged(int track, float feedback) = 0;
+        virtual void looperTrackReverseChanged(int track, bool reverse) = 0;
+        virtual void looperTrackDoubleRequested(int track) = 0;
+        virtual void looperTrackHalfRequested(int track) = 0;
     };
     
     void addListener(Listener* listener)
@@ -7114,6 +7205,17 @@ public:
     {
         if (recContent != nullptr)
             recContent->setStatus(msg);
+    }
+
+    LooperControlPanel* getLooperControlPanel()
+    {
+        return looperContent.get();
+    }
+
+    void setLooperMaxView (bool maxView)
+    {
+        if (looperContent != nullptr)
+            looperContent->setMaxView (maxView);
     }
 
     // Looper tab status pushed by MainComponent's UI timer.
