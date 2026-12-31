@@ -60,6 +60,86 @@ namespace LooperSourceMode
 }
 
 //==============================================================================
+// Hold-to-confirm button.  Shows a growing ring/fill while the user keeps the
+// finger down; fires onConfirmed() only after holdMs of continuous contact.
+//==============================================================================
+class HoldButton : public juce::TextButton,
+                   private juce::Timer
+{
+public:
+    HoldButton() = default;
+
+    std::function<void()> onConfirmed;
+    int          holdMs = 500;
+    juce::Colour holdColour { 0xFFD9534F };
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        juce::TextButton::mouseDown (e);
+        elapsed = 0;
+        progress = 0.0f;
+        startTimer (30);
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        juce::TextButton::mouseUp (e);
+        cancelHold();
+    }
+
+    void mouseExit (const juce::MouseEvent& e) override
+    {
+        juce::TextButton::mouseExit (e);
+        cancelHold();
+    }
+
+    void timerCallback() override
+    {
+        elapsed += 30;
+        progress = juce::jmin (1.0f, (float) elapsed / (float) juce::jmax (1, holdMs));
+        if (elapsed >= holdMs)
+        {
+            stopTimer();
+            elapsed = 0;
+            progress = 0.0f;
+            repaint();
+            if (onConfirmed) onConfirmed();
+        }
+        else
+        {
+            repaint();
+        }
+    }
+
+protected:
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        juce::TextButton::paintButton (g, over, down);
+        if (progress > 0.0f)
+        {
+            const auto b = getLocalBounds().toFloat().reduced (3.0f);
+            g.setColour (holdColour.withAlpha (0.9f));
+            g.drawRoundedRectangle (b, 4.0f, 2.0f);
+            g.setColour (holdColour.withAlpha (0.42f));
+            g.fillRoundedRectangle (b.withWidth (b.getWidth() * progress), 4.0f);
+        }
+    }
+
+private:
+    void cancelHold()
+    {
+        stopTimer();
+        elapsed = 0;
+        progress = 0.0f;
+        repaint();
+    }
+
+    int   elapsed = 0;
+    float progress = 0.0f;
+};
+
+//==============================================================================
 // Loop tab UI: compact mode (default) and Max-view mode (4 track strips +
 // loop waveform + global bar).  Closed pad waveform remains hidden by SampleCard.
 //==============================================================================
@@ -90,11 +170,11 @@ public:
             addAndMakeVisible (b);
         }
 
-        styleButton (loopRecButton, juce::Colour (0xFFD9534F));
+        styleButton (loopRecButton, Theme::darkGreen());
         loopRecButton.setButtonText ("Loop Rec");
         loopRecButton.setClickingTogglesState (true);
-        loopRecButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFD9534F));
-        loopRecButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFFF5F9F8));
+        loopRecButton.setColour (juce::TextButton::buttonOnColourId, Theme::warningRed());
+        loopRecButton.setColour (juce::TextButton::textColourOnId,  Theme::antiFlashWhite());
         loopRecButton.setTooltip ("Record a new loop on the selected track");
         loopRecButton.onClick = [this] { if (onLoopRec) onLoopRec(); };
         addAndMakeVisible (loopRecButton);
@@ -105,24 +185,23 @@ public:
         stopButton.onClick = [this] { if (onStop) onStop(); };
         addAndMakeVisible (stopButton);
 
-        styleButton (playButton, juce::Colour (0xFF00E676));
-        playButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xFF021A1A));
+        styleButton (playButton, Theme::darkGreen());
         playButton.setButtonText ("Play");
         playButton.setTooltip ("Play the selected track's loop");
         playButton.onClick = [this] { if (onPlay) onPlay(); };
         addAndMakeVisible (playButton);
 
-        styleButton (overdubButton, juce::Colour (0xFF001C1C));
+        styleButton (overdubButton, Theme::darkGreen());
         overdubButton.setButtonText ("Overdub");
         overdubButton.setClickingTogglesState (true);
-        overdubButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFFE6B800));
-        overdubButton.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xFF021A1A));
+        overdubButton.setColour (juce::TextButton::buttonOnColourId, Theme::bangladGreen());
+        overdubButton.setColour (juce::TextButton::textColourOnId,  Theme::richBlack());
         overdubButton.setTooltip ("Layer input onto the selected track's loop");
         overdubButton.onClick = [this] { if (onOverdubRequested) onOverdubRequested(); };
         addAndMakeVisible (overdubButton);
 
         styleButton (clearButton, juce::Colour (0xFFD9534F));
-        clearButton.setButtonText ("Clear");
+        clearButton.setButtonText ("Clear Track 1");
         clearButton.setTooltip ("Erase the selected track's loop");
         clearButton.onClick = [this] { if (onClear) onClear(); };
         addAndMakeVisible (clearButton);
@@ -169,7 +248,7 @@ public:
         statusLabel.setText ("No loop", juce::dontSendNotification);
 
         styleLabel (sourceLabel);
-        sourceLabel.setText ("Source", juce::dontSendNotification);
+        sourceLabel.setText ("Source (all)", juce::dontSendNotification);
 
         sourceCombo.addItem ("Rec input (Rec tab)", LooperSourceMode::kRecInput + 1);
         sourceCombo.addItem ("Sampler mix",         LooperSourceMode::kSamplerMix + 1);
@@ -190,7 +269,7 @@ public:
         addAndMakeVisible (sourceCombo);
 
         styleLabel (inputLabel);
-        inputLabel.setText ("Capture: --", juce::dontSendNotification);
+        inputLabel.setText ("Resolved input: --", juce::dontSendNotification);
 
         addAndMakeVisible (inputMeter);
 
@@ -301,6 +380,58 @@ public:
         };
         addAndMakeVisible (lenCombo);
 
+        // Looper MIDI badge + channel selector + mapping readout.
+        styleLabel (looperMidiBadge, 11.0f);
+        looperMidiBadge.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
+        looperMidiBadge.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+        looperMidiBadge.setText ("Looper MIDI: CH 16 | Notes 36-56 | CC 22-28",
+                                 juce::dontSendNotification);
+
+        for (int ch = 1; ch <= 16; ++ch)
+            looperMidiChannelCombo.addItem ("CH " + juce::String (ch), ch);
+        looperMidiChannelCombo.setSelectedId (16, juce::dontSendNotification);
+        looperMidiChannelCombo.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF001C1C));
+        looperMidiChannelCombo.setColour (juce::ComboBox::textColourId,       juce::Colour (0xFFF5F9F8));
+        looperMidiChannelCombo.setColour (juce::ComboBox::outlineColourId,    juce::Colour (0x6600E676));
+        looperMidiChannelCombo.setColour (juce::ComboBox::arrowColourId,      juce::Colour (0xFF00E676));
+        looperMidiChannelCombo.onChange = [this]
+        {
+            if (onLooperMidiChannelChanged)
+                onLooperMidiChannelChanged (looperMidiChannelCombo.getSelectedId());
+        };
+        addAndMakeVisible (looperMidiChannelCombo);
+
+        // The full MIDI map lives in a compact toggle's tooltip so it no longer
+        // consumes a 3-line vertical slot in Max view.
+        styleButton (midiMapButton, juce::Colour (0xFF001C1C));
+        midiMapButton.setButtonText ("MIDI Map");
+        midiMapButton.setTooltip (
+            "Looper MIDI map (default)\n"
+            "REC 36-39 | OVR 40-43 | PLAY 44-47 | STOP 48-51\n"
+            "UNDO 52 | CLEAR 53 | REV 54 | x2 55 | /2 56\n"
+            "CC 22-25 Track 1-4 Vol | CC 26 Feedback | CC 27 Speed (reserved) | CC 28 Master Loop Vol");
+        addAndMakeVisible (midiMapButton);
+
+        styleLabel (looperMidiMapLabel, 10.0f);
+        looperMidiMapLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFB8C9C7));
+        looperMidiMapLabel.setFont (juce::Font (juce::FontOptions (10.0f)));
+        looperMidiMapLabel.setJustificationType (juce::Justification::topLeft);
+        looperMidiMapLabel.setText (
+            "Looper MIDI map (default)\n"
+            "REC 36-39 | OVR 40-43 | PLAY 44-47 | STOP 48-51\n"
+            "UNDO 52 | CLEAR 53 | REV 54 | x2 55 | /2 56\n"
+            "CC 22-25 Track 1-4 Vol | CC 26 Feedback | CC 27 Speed (reserved) | CC 28 Master Loop Vol",
+            juce::dontSendNotification);
+
+        styleLabel (knobHubModeLabel, 10.0f);
+        knobHubModeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
+        knobHubModeLabel.setFont (juce::Font (juce::FontOptions (10.0f)));
+        knobHubModeLabel.setJustificationType (juce::Justification::centredLeft);
+        knobHubModeLabel.setText ("Knob Hub: Pad Mode", juce::dontSendNotification);
+
+        // Full mapping readout is Max-view only.
+        looperMidiMapLabel.setVisible (false);
+
         // Shared metronome.
         metronomeButton.setColour (juce::TextButton::buttonColourId,   juce::Colour (0xFF001C1C));
         metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF00E676));
@@ -313,6 +444,25 @@ public:
             if (onMetronomeToggled) onMetronomeToggled (metronomeButton.getToggleState());
         };
         addAndMakeVisible (metronomeButton);
+
+        // Tap Tempo + 1-BPM nudge (single source of truth: active tempo source).
+        styleButton (tapTempoButton, Theme::darkGreen());
+        tapTempoButton.setButtonText ("Tap");
+        tapTempoButton.setTooltip ("Tap 2-5 times to set the tempo (40-240 BPM)");
+        tapTempoButton.onClick = [this] { if (onTapTempo) onTapTempo(); };
+        addAndMakeVisible (tapTempoButton);
+
+        styleButton (bpmMinusButton, Theme::darkGreen());
+        bpmMinusButton.setButtonText ("-");
+        bpmMinusButton.setTooltip ("Tempo -1 BPM");
+        bpmMinusButton.onClick = [this] { if (onBpmNudge) onBpmNudge (-1); };
+        addAndMakeVisible (bpmMinusButton);
+
+        styleButton (bpmPlusButton, Theme::darkGreen());
+        bpmPlusButton.setButtonText ("+");
+        bpmPlusButton.setTooltip ("Tempo +1 BPM");
+        bpmPlusButton.onClick = [this] { if (onBpmNudge) onBpmNudge (1); };
+        addAndMakeVisible (bpmPlusButton);
 
         metronomeVolumeSlider.setSliderStyle (juce::Slider::LinearHorizontal);
         metronomeVolumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -515,6 +665,24 @@ public:
             trackInfoLabels[s].setJustificationType (juce::Justification::centredLeft);
             trackInfoLabels[s].setText ("No loop", juce::dontSendNotification);
 
+            trackSrcLabels[s].setColour (juce::Label::textColourId, juce::Colour (0xFFB8C9C7));
+            trackSrcLabels[s].setFont (juce::Font (juce::FontOptions (9.0f)));
+            trackSrcLabels[s].setJustificationType (juce::Justification::centredLeft);
+            trackSrcLabels[s].setText ("Src: Input + Sampler", juce::dontSendNotification);
+
+            trackClrButtons[s].setButtonText ("CLR");
+            trackClrButtons[s].setColour (juce::TextButton::buttonColourId, Theme::warningRed());
+            trackClrButtons[s].setColour (juce::TextButton::textColourOffId, Theme::antiFlashWhite());
+            trackClrButtons[s].holdMs = 500;
+            trackClrButtons[s].holdColour = Theme::warningRed();
+            trackClrButtons[s].onConfirmed = [this, i]
+            {
+                if (onClearTrack) onClearTrack (i);
+            };
+
+            addChildComponent (trackClrButtons[s]);
+            addChildComponent (trackSrcLabels[s]);
+
             addChildComponent (trackRecButtons[s]);
             addChildComponent (trackOvrButtons[s]);
             addChildComponent (trackPlayButtons[s]);
@@ -528,6 +696,32 @@ public:
             addChildComponent (trackFeedbackSliders[s]);
             addChildComponent (trackInfoLabels[s]);
         }
+
+        // Clear All (Max view) with hold-to-confirm.
+        clearAllButton.setButtonText ("Clear All (hold)");
+        clearAllButton.setColour (juce::TextButton::buttonColourId, Theme::warningRed());
+        clearAllButton.setColour (juce::TextButton::textColourOffId, Theme::antiFlashWhite());
+        clearAllButton.holdMs = 800;
+        clearAllButton.holdColour = Theme::warningRed();
+        clearAllButton.onConfirmed = [this] { if (onClearAll) onClearAll(); };
+        addChildComponent (clearAllButton);
+
+        // Selected-track context line + persistent touch help.
+        styleLabel (contextLabel, 10.0f);
+        contextLabel.setColour (juce::Label::textColourId, Theme::bangladGreen());
+        contextLabel.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+        contextLabel.setJustificationType (juce::Justification::centredLeft);
+        contextLabel.setText ("Editing Track 1 - Source: Input + Sampler - State: EMPTY",
+                              juce::dontSendNotification);
+
+        styleLabel (helpLabel, 10.0f);
+        helpLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFB8C9C7));
+        helpLabel.setFont (juce::Font (juce::FontOptions (10.0f)));
+        helpLabel.setJustificationType (juce::Justification::topLeft);
+        helpLabel.setText (
+            "Touch help: Select a track header. REC records from its Source. Hold CLR to clear that track. Clear All clears everything.",
+            juce::dontSendNotification);
+
         addChildComponent (waveform);
         addChildComponent (waveformLabel);
         waveformLabel.setText ("LOOP WAVEFORM", juce::dontSendNotification);
@@ -577,6 +771,11 @@ public:
     std::function<void(int, bool)> onTrackReverseToggled;
     std::function<void(int)> onTrackDouble;
     std::function<void(int)> onTrackHalf;
+    std::function<void(int)> onLooperMidiChannelChanged;
+    std::function<void(int)> onClearTrack;
+    std::function<void()> onClearAll;
+    std::function<void()> onTapTempo;
+    std::function<void(int)> onBpmNudge;
 
     void setLibrary (const juce::String& bankLabel,
                      const std::vector<LooperListItem>& items,
@@ -643,6 +842,19 @@ public:
                                       juce::dontSendNotification);
     }
 
+    void setTapTempoReadout (double bpm)
+    {
+        tapTempoButton.setButtonText (bpm > 0.0
+                                          ? "TAP " + juce::String (juce::roundToInt (bpm))
+                                          : "Tap");
+    }
+
+    void setBpmReadout (double bpm)
+    {
+        bpmLabel.setText (bpm > 0.0 ? "BPM: " + juce::String (bpm, 1) : "BPM: --",
+                          juce::dontSendNotification);
+    }
+
     void setUndoAvailable (bool available)
     {
         undoAvailable = available;
@@ -683,13 +895,23 @@ public:
         stopButton.setEnabled (recording || playing || overdubbing);
         stopButton.setButtonText (recording ? "Stop Rec" : "Stop");
         playButton.setEnabled (hasLoop && ! recording && ! playing && ! overdubbing);
+        playButton.setColour (juce::TextButton::buttonColourId,
+                              playing ? Theme::bangladGreen() : Theme::darkGreen());
+        playButton.setColour (juce::TextButton::textColourOffId,
+                              playing ? Theme::richBlack() : Theme::antiFlashWhite());
         overdubButton.setEnabled (hasLoop && ! recording);
         overdubButton.setToggleState (overdubbing, juce::dontSendNotification);
         overdubButton.setButtonText (overdubbing ? "Stop Ovd" : "Overdub");
         clearButton.setEnabled (hasLoop || recording || overdubbing);
+
+        const bool canTransform = hasLoop && ! recording && ! overdubbing;
+        reverseButton.setEnabled (canTransform);
+        doubleButton.setEnabled (canTransform);
+        halfButton.setEnabled (canTransform);
+
         updateUndoButton();
         updateLibraryButtons();
-        clearButton.setEnabled (true);
+        undoButton.setEnabled (undoAvailable && ! recording && ! overdubbing && hasLoop);
 
         statusLabel.setText (recording ? "Recording loop..."
                              : overdubbing ? "Overdubbing"
@@ -707,9 +929,29 @@ public:
                            : bpm > 0.0 ? "BPM: " + juce::String (bpm, 1)
                                        : "BPM: --",
                            juce::dontSendNotification);
-        inputLabel.setText ("Capture: " + inputName, juce::dontSendNotification);
+        setTapTempoReadout (analyzing ? 0.0 : bpm);
+        inputLabel.setText ("Resolved input: " + inputName, juce::dontSendNotification);
+        currentResolvedInput = inputName;
+
+        // Per-track source tag.  Source is a single global source shared by all
+        // four tracks, so every strip shows the same tag.
+        const int mode = LooperSourceMode::clampMode (sourceCombo.getSelectedId() - 1);
+        if (mode == LooperSourceMode::kRecInput)
+            currentSourceTag = "Rec input (" + inputName + ")";
+        else if (mode == LooperSourceMode::kSamplerMix)
+            currentSourceTag = "Sampler mix";
+        else if (mode == LooperSourceMode::kBoth)
+            currentSourceTag = "Input + Sampler";
+        else
+            currentSourceTag = inputName;
+
+        for (int i = 0; i < kNumTracks; ++i)
+            trackSrcLabels[(size_t) i].setText ("Src: " + currentSourceTag,
+                                                juce::dontSendNotification);
+
         progressValue = juce::jlimit (0.0, 1.0, progress);
         progressBar.repaint();
+        refreshContextLabel();
     }
 
     // Push all track states + selected track.
@@ -722,34 +964,63 @@ public:
         for (int i = 0; i < kNumTracks; ++i)
         {
             const auto& u = trackUi[(size_t) i];
-            const auto col = trackStateColour (u.state);
-            const auto txtCol = trackStateTextColour (u.state);
+            const bool selected = (i == selectedTrack);
+            const bool empty = ! u.hasLoop && u.state != 1 && u.state != 3;
 
             auto& b = trackButtons[(size_t) i];
-            b.setColour (juce::TextButton::buttonColourId, col);
-            b.setColour (juce::TextButton::buttonOnColourId, col);
-            b.setColour (juce::TextButton::textColourOffId, txtCol);
-            b.setColour (juce::TextButton::textColourOnId, txtCol);
-            b.setButtonText ("Track " + juce::String (i + 1)
-                             + (i == selectedTrack ? " *" : ""));
+            if (selected)
+            {
+                b.setColour (juce::TextButton::buttonColourId, Theme::padSelectedFill());
+                b.setColour (juce::TextButton::buttonOnColourId, Theme::padSelectedFill());
+                b.setColour (juce::TextButton::textColourOffId, Theme::padSelectedText());
+                b.setColour (juce::TextButton::textColourOnId, Theme::padSelectedText());
+                b.setButtonText ("Track " + juce::String (i + 1) + " - SELECTED");
+            }
+            else
+            {
+                b.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF0D2A2A));
+                b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF0D2A2A));
+                b.setColour (juce::TextButton::textColourOffId, Theme::antiFlashWhite().withAlpha (0.55f));
+                b.setColour (juce::TextButton::textColourOnId, Theme::antiFlashWhite().withAlpha (0.55f));
+                b.setButtonText ("Track " + juce::String (i + 1));
+            }
 
-            auto& rec = trackRecButtons[(size_t) i];
-            auto& ovr = trackOvrButtons[(size_t) i];
+            auto& rec  = trackRecButtons[(size_t) i];
+            auto& ovr  = trackOvrButtons[(size_t) i];
             auto& playB = trackPlayButtons[(size_t) i];
             auto& stopB = trackStopButtons[(size_t) i];
+            auto& clr  = trackClrButtons[(size_t) i];
+
             rec.setColour (juce::TextButton::buttonColourId,
-                           u.state == 1 ? Theme::warningRed() : juce::Colour (0xFF001C1C));
-            rec.setColour (juce::TextButton::textColourOffId,
-                           u.state == 1 ? Theme::antiFlashWhite() : Theme::antiFlashWhite());
+                           u.state == 1 ? Theme::warningRed() : Theme::darkGreen());
+            rec.setColour (juce::TextButton::textColourOffId, Theme::antiFlashWhite());
+            rec.setButtonText (u.state == 1 ? "STOP REC" : "REC");
+
             ovr.setColour (juce::TextButton::buttonColourId,
-                           u.state == 3 ? juce::Colour (0xFFE6B800) : juce::Colour (0xFF001C1C));
+                           u.state == 3 ? Theme::bangladGreen() : Theme::darkGreen());
             ovr.setColour (juce::TextButton::textColourOffId,
-                           u.state == 3 ? juce::Colour (0xFF021A1A) : Theme::antiFlashWhite());
+                           u.state == 3 ? Theme::richBlack() : Theme::antiFlashWhite());
+
             playB.setColour (juce::TextButton::buttonColourId,
-                             u.state == 2 ? Theme::bangladGreen() : juce::Colour (0xFF001C1C));
+                             u.state == 2 ? Theme::bangladGreen() : Theme::darkGreen());
             playB.setColour (juce::TextButton::textColourOffId,
-                             u.state == 2 ? juce::Colour (0xFF021A1A) : Theme::antiFlashWhite());
-            stopB.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF001C1C));
+                             u.state == 2 ? Theme::richBlack() : Theme::antiFlashWhite());
+
+            stopB.setColour (juce::TextButton::buttonColourId, Theme::darkGreen());
+            stopB.setButtonText (u.state == 1 ? "STOP REC" : "STOP");
+
+            // Empty tracks dim everything except REC.
+            ovr.setEnabled (! empty && u.state != 1);
+            playB.setEnabled (! empty && u.state != 2);
+            stopB.setEnabled (! empty || u.state == 1);
+            trackRevButtons[(size_t) i].setEnabled (! empty);
+            trackDoubleButtons[(size_t) i].setEnabled (! empty);
+            trackHalfButtons[(size_t) i].setEnabled (! empty);
+            trackVolSliders[(size_t) i].setEnabled (! empty);
+            trackFeedbackSliders[(size_t) i].setEnabled (! empty);
+            clr.setEnabled (! empty);
+            clr.setColour (juce::TextButton::buttonColourId,
+                           empty ? Theme::darkGreen() : Theme::warningRed());
 
             if (std::abs (trackVolSliders[(size_t) i].getValue() - (double) u.volume) > 1.0e-6)
                 trackVolSliders[(size_t) i].setValue (u.volume, juce::dontSendNotification);
@@ -758,13 +1029,18 @@ public:
             if (trackRevButtons[(size_t) i].getToggleState() != u.reverse)
                 trackRevButtons[(size_t) i].setToggleState (u.reverse, juce::dontSendNotification);
 
-            juce::String info;
-            if (u.state == 1) info = "REC  " + juce::String (u.recSeconds, 2) + " s";
-            else if (u.hasLoop) info = (u.state == 2 ? "PLAY " : u.state == 3 ? "OVR " : "STOP ")
-                                       + juce::String (u.seconds, 2) + " s";
-            else info = "EMPTY";
-            trackInfoLabels[(size_t) i].setText (info, juce::dontSendNotification);
+            trackInfoLabels[(size_t) i].setText (stateTextFor (u), juce::dontSendNotification);
         }
+
+        // Clear All is dimmed when every track is EMPTY, active red otherwise.
+        bool anyHasAudio = false;
+        for (const auto& u : trackUi)
+            if (u.hasLoop || u.state == 1 || u.state == 3)
+                anyHasAudio = true;
+        clearAllButton.setEnabled (anyHasAudio);
+        clearAllButton.setColour (juce::TextButton::buttonColourId,
+                                  anyHasAudio ? Theme::warningRed()
+                                              : Theme::warningRed().withAlpha (0.25f));
 
         // Mirror selected track values into compact controls.
         const auto& sel = trackUi[(size_t) selectedTrack];
@@ -778,6 +1054,7 @@ public:
         if (lenCombo.getSelectedId() != wantedId)
             lenCombo.setSelectedId (wantedId, juce::dontSendNotification);
 
+        refreshContextLabel();
         setWaveformForTrack (selectedTrack);
     }
 
@@ -827,6 +1104,22 @@ public:
             countInButton.setToggleState (on, juce::dontSendNotification);
     }
 
+    void setLooperMidiChannel (int channel)
+    {
+        channel = juce::jlimit (1, 16, channel);
+        if (looperMidiChannelCombo.getSelectedId() != channel)
+            looperMidiChannelCombo.setSelectedId (channel, juce::dontSendNotification);
+        looperMidiBadge.setText ("Looper MIDI: CH " + juce::String (channel)
+                                     + " | Notes 36-56 | CC 22-28",
+                                 juce::dontSendNotification);
+    }
+
+    void setKnobHubLooperMode (bool looperMode)
+    {
+        knobHubLooperMode = looperMode;
+        refreshKnobHubLabel();
+    }
+
     void setMaxView (bool shouldMax)
     {
         if (maxView == shouldMax)
@@ -852,11 +1145,25 @@ public:
                     &trackRecButtons[s], &trackOvrButtons[s], &trackPlayButtons[s],
                     &trackStopButtons[s], &trackRevButtons[s], &trackDoubleButtons[s],
                     &trackHalfButtons[s], &trackVolumeLabels[s], &trackFeedbackLabels[s],
-                    &trackVolSliders[s], &trackFeedbackSliders[s], &trackInfoLabels[s]})
+                    &trackVolSliders[s], &trackFeedbackSliders[s], &trackInfoLabels[s],
+                    &trackClrButtons[s], &trackSrcLabels[s]})
                 c->setVisible (maxView);
         }
+        clearAllButton.setVisible (maxView);
         waveform.setVisible (maxView);
         waveformLabel.setVisible (maxView);
+
+        // Context + touch-help lines are visible in both layouts.
+        contextLabel.setVisible (true);
+        helpLabel.setVisible (true);
+
+        // Looper MIDI badge + channel + knob-hub status are visible in both
+        // layouts; the full mapping readout is Max-view only.
+        looperMidiBadge.setVisible (true);
+        looperMidiChannelCombo.setVisible (true);
+        knobHubModeLabel.setVisible (true);
+        looperMidiMapLabel.setVisible (false);
+        midiMapButton.setVisible (true);
 
         // In max view, keep metronome/monitor/source/master controls visible in
         // the global bar.
@@ -896,6 +1203,7 @@ public:
             quantizeButton.setVisible (true); quantizeCombo.setVisible (true);
             countInButton.setVisible (true); lenCombo.setVisible (true);
         }
+        refreshKnobHubLabel();
         resized();
         repaint();
     }
@@ -982,13 +1290,19 @@ private:
         if (area.isEmpty()) return;
 
         // Playback/recording progress bar is at the bottom of the fixed rows.
-        // Row 0: track selector.
+        // Row 0: track selector (header hit area >= 44 px).
         {
-            auto row = area.removeFromTop (30);
+            auto row = area.removeFromTop (44);
             const int w = row.getWidth() / kNumTracks;
             for (int i = 0; i < kNumTracks; ++i)
                 trackButtons[(size_t) i].setBounds (row.removeFromLeft (w).reduced (2, 2));
         }
+        area.removeFromTop (2);
+
+        // Context + compact help lines.
+        contextLabel.setBounds (area.removeFromTop (15));
+        area.removeFromTop (1);
+        helpLabel.setBounds (area.removeFromTop (14));
         area.removeFromTop (4);
 
         // Row 1: transport.
@@ -1002,7 +1316,7 @@ private:
             row.removeFromLeft (4);
             overdubButton.setBounds (row.removeFromLeft (92).reduced (1, 2));
             row.removeFromLeft (4);
-            clearButton.setBounds (row.removeFromLeft (60).reduced (1, 2));
+            clearButton.setBounds (row.removeFromLeft (92).reduced (1, 2));
             row.removeFromLeft (4);
             undoButton.setBounds (row.removeFromLeft (68).reduced (1, 2));
             row.removeFromLeft (4);
@@ -1019,11 +1333,11 @@ private:
         // Row 2: source / capture / meter / BPM / length.
         {
             auto row = area.removeFromTop (22);
-            sourceLabel.setBounds (row.removeFromLeft (50));
-            sourceCombo.setBounds (row.removeFromLeft (180).withSizeKeepingCentre (180, 22));
+            sourceLabel.setBounds (row.removeFromLeft (72));
+            sourceCombo.setBounds (row.removeFromLeft (170).withSizeKeepingCentre (170, 22));
             row.removeFromLeft (8);
             inputLabel.setBounds (row.removeFromLeft (150));
-            row.removeFromLeft (6);
+            row.removeFromLeft (12);
             inputMeter.setBounds (row.removeFromLeft (120).withSizeKeepingCentre (120, 20));
             row.removeFromLeft (8);
             bpmLabel.setBounds (row.removeFromLeft (100));
@@ -1052,14 +1366,20 @@ private:
         }
         area.removeFromTop (4);
 
-        // Row 4: metronome.
+        // Row 4: Tap Tempo / BPM nudge / metronome (44 px touch row).
         {
-            auto row = area.removeFromTop (28);
-            metronomeButton.setBounds (row.removeFromLeft (76).reduced (1, 3));
+            auto row = area.removeFromTop (44);
+            tapTempoButton.setBounds (row.removeFromLeft (80).reduced (1, 1));
             row.removeFromLeft (4);
-            metronomeVolumeSlider.setBounds (row.removeFromLeft (160).withSizeKeepingCentre (160, 22));
+            bpmMinusButton.setBounds (row.removeFromLeft (40).reduced (1, 1));
+            row.removeFromLeft (3);
+            bpmPlusButton.setBounds (row.removeFromLeft (40).reduced (1, 1));
+            row.removeFromLeft (8);
+            metronomeButton.setBounds (row.removeFromLeft (68).reduced (1, 1));
             row.removeFromLeft (4);
-            metronomeVolumeValue.setBounds (row.removeFromLeft (42));
+            metronomeVolumeSlider.setBounds (row.removeFromLeft (120).withSizeKeepingCentre (120, 22));
+            row.removeFromLeft (4);
+            metronomeVolumeValue.setBounds (row.removeFromLeft (34));
             row.removeFromLeft (10);
             hintLabel.setBounds (row);
         }
@@ -1079,7 +1399,18 @@ private:
         }
         area.removeFromTop (6);
 
-        // Row 6: progress.
+        // Row 6: Looper MIDI badge + channel + knob-hub status.
+        {
+            auto row = area.removeFromTop (20);
+            looperMidiBadge.setBounds (row.removeFromLeft (300));
+            row.removeFromLeft (6);
+            looperMidiChannelCombo.setBounds (row.removeFromLeft (76));
+            row.removeFromLeft (8);
+            knobHubModeLabel.setBounds (row);
+        }
+        area.removeFromTop (4);
+
+        // Row 7: progress.
         progressBar.setBounds (area.removeFromTop (14));
         area.removeFromTop (6);
 
@@ -1103,48 +1434,9 @@ private:
         auto area = getLocalBounds().reduced (12, 8);
         if (area.isEmpty()) return;
 
-        // Four track strips across the top.
-        const int stripH = juce::jlimit (132, 172, area.getHeight() / 3);
-        auto stripRow = area.removeFromTop (stripH);
-        const int colW = stripRow.getWidth() / kNumTracks;
-        for (int i = 0; i < kNumTracks; ++i)
-        {
-            const size_t s = (size_t) i;
-            auto col = stripRow.removeFromLeft (colW).reduced (3, 2);
-
-            trackButtons[s].setBounds (col.removeFromTop (26));
-            col.removeFromTop (3);
-
-            auto btnRow = col.removeFromTop (28);
-            const int bw = btnRow.getWidth() / 4;
-            trackRecButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (1, 1));
-            trackOvrButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (1, 1));
-            trackPlayButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (1, 1));
-            trackStopButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (1, 1));
-            col.removeFromTop (3);
-
-            auto volRow = col.removeFromTop (20);
-            trackVolumeLabels[s].setBounds (volRow.removeFromLeft (24));
-            trackVolSliders[s].setBounds (volRow);
-            col.removeFromTop (2);
-            auto fbRow = col.removeFromTop (20);
-            trackFeedbackLabels[s].setBounds (fbRow.removeFromLeft (24));
-            trackFeedbackSliders[s].setBounds (fbRow);
-            col.removeFromTop (3);
-
-            auto bottomRow = col.removeFromTop (26);
-            trackRevButtons[s].setBounds (bottomRow.removeFromLeft (48).reduced (1, 1));
-            bottomRow.removeFromLeft (3);
-            trackDoubleButtons[s].setBounds (bottomRow.removeFromLeft (36).reduced (1, 1));
-            bottomRow.removeFromLeft (3);
-            trackHalfButtons[s].setBounds (bottomRow.removeFromLeft (36).reduced (1, 1));
-            bottomRow.removeFromLeft (4);
-            trackInfoLabels[s].setBounds (bottomRow);
-        }
-        area.removeFromTop (6);
-
-        // Global bar at the bottom (two rows).
-        auto globalBar = area.removeFromBottom (68).reduced (4, 2);
+        // Bottom global bar (three rows incl. the Looper MIDI strip).  Clear All
+        // and the compact MIDI Map toggle live here so the waveform keeps its room.
+        auto globalBar = area.removeFromBottom (106).reduced (4, 2);
         {
             auto row = globalBar.removeFromTop (26);
             volumeLabel.setBounds (row.removeFromLeft (52));
@@ -1186,12 +1478,137 @@ private:
             row.removeFromLeft (3);
             monitorVolumeValue.setBounds (row.removeFromLeft (36));
         }
+        globalBar.removeFromTop (4);
+        {
+            auto row = globalBar.removeFromTop (44);
+            clearAllButton.setBounds (row.removeFromRight (122).reduced (1, 1));
+            looperMidiBadge.setBounds (row.removeFromLeft (200));
+            row.removeFromLeft (4);
+            looperMidiChannelCombo.setBounds (row.removeFromLeft (66).withSizeKeepingCentre (66, 24));
+            row.removeFromLeft (4);
+            midiMapButton.setBounds (row.removeFromLeft (80).reduced (1, 1));
+            row.removeFromLeft (4);
+            tapTempoButton.setBounds (row.removeFromLeft (70).reduced (1, 1));
+            row.removeFromLeft (4);
+            bpmMinusButton.setBounds (row.removeFromLeft (40).reduced (1, 1));
+            row.removeFromLeft (3);
+            bpmPlusButton.setBounds (row.removeFromLeft (40).reduced (1, 1));
+            row.removeFromLeft (6);
+            knobHubModeLabel.setBounds (row);
+        }
         area.removeFromBottom (6);
 
-        // Waveform fills the remaining middle area.
+        // Four track strips across the top (interactive rows >= 44 px, Vol/FB
+        // merged into one row to keep the strip compact and the waveform tall).
+        const int stripH = juce::jlimit (210, 240, area.getHeight() / 2);
+        auto stripRow = area.removeFromTop (stripH);
+        const int colW = stripRow.getWidth() / kNumTracks;
+        for (int i = 0; i < kNumTracks; ++i)
+        {
+            const size_t s = (size_t) i;
+            auto col = stripRow.removeFromLeft (colW).reduced (4, 2);
+
+            trackButtons[s].setBounds (col.removeFromTop (44).reduced (0, 1));
+            col.removeFromTop (1);
+            trackSrcLabels[s].setBounds (col.removeFromTop (13));
+            col.removeFromTop (2);
+
+            auto btnRow = col.removeFromTop (44);
+            const int bw = btnRow.getWidth() / 4;
+            trackRecButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (3, 1));
+            trackOvrButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (3, 1));
+            trackPlayButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (3, 1));
+            trackStopButtons[s].setBounds (btnRow.removeFromLeft (bw).reduced (3, 1));
+            col.removeFromTop (2);
+
+            // Vol / FB merged row (two side-by-side 44 px sliders).
+            auto vfRow = col.removeFromTop (44);
+            auto leftHalf = vfRow.removeFromLeft (vfRow.getWidth() / 2);
+            auto rightHalf = vfRow;
+            trackVolumeLabels[s].setBounds (leftHalf.removeFromLeft (24).withSizeKeepingCentre (24, 18));
+            trackVolSliders[s].setBounds (leftHalf.withTrimmedTop (2).withTrimmedBottom (2));
+            trackFeedbackLabels[s].setBounds (rightHalf.removeFromLeft (24).withSizeKeepingCentre (24, 18));
+            trackFeedbackSliders[s].setBounds (rightHalf.withTrimmedTop (2).withTrimmedBottom (2));
+            col.removeFromTop (2);
+
+            // REV / x2 / /2 / CLR row (44 px, spaced).
+            auto bottomRow = col.removeFromTop (44);
+            trackRevButtons[s].setBounds (bottomRow.removeFromLeft (48).reduced (3, 1));
+            bottomRow.removeFromLeft (4);
+            trackDoubleButtons[s].setBounds (bottomRow.removeFromLeft (38).reduced (3, 1));
+            bottomRow.removeFromLeft (4);
+            trackHalfButtons[s].setBounds (bottomRow.removeFromLeft (38).reduced (3, 1));
+            bottomRow.removeFromLeft (4);
+            trackClrButtons[s].setBounds (bottomRow.reduced (3, 1));
+            col.removeFromTop (2);
+
+            trackInfoLabels[s].setBounds (col.removeFromTop (16));
+        }
+        area.removeFromTop (6);
+
+        // Selected-track context line + persistent touch help.
+        contextLabel.setBounds (area.removeFromTop (16));
+        area.removeFromTop (2);
+        helpLabel.setBounds (area.removeFromTop (16));
+        area.removeFromTop (6);
+
+        // Waveform gets the remaining middle area.
         waveformLabel.setBounds (area.removeFromTop (16));
         area.removeFromTop (2);
         waveform.setBounds (area);
+    }
+
+    void refreshKnobHubLabel()
+    {
+        if (knobHubLooperMode)
+        {
+            knobHubModeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFF00E676));
+            knobHubModeLabel.setText (maxView
+                ? "Knob Hub: Looper Mode - 20/52 Pitch, 7 Master, 22 Track Vol, 23 Feedback, 24 Loop Vol, 25 Metro, 26 Monitor, 27 Speed (reserved)"
+                : "Knob Hub: Looper Mode",
+                juce::dontSendNotification);
+        }
+        else
+        {
+            knobHubModeLabel.setColour (juce::Label::textColourId, juce::Colour (0xFFF5F9F8));
+            knobHubModeLabel.setText ("Knob Hub: Pad Mode", juce::dontSendNotification);
+        }
+    }
+
+    static juce::String stateTextFor (const LooperTrackUi& u)
+    {
+        switch (u.state)
+        {
+            case 1: return "RECORDING " + juce::String (u.recSeconds, 2) + " s";
+            case 2: return "PLAYING " + juce::String (u.seconds, 2) + " s";
+            case 3: return "OVERDUB " + juce::String (u.seconds, 2) + " s";
+            case 4: return u.hasLoop ? "STOPPED " + juce::String (u.seconds, 2) + " s"
+                                     : "EMPTY - tap REC";
+            default: return u.hasLoop ? "STOPPED " + juce::String (u.seconds, 2) + " s"
+                                      : "EMPTY - tap REC";
+        }
+    }
+
+    void refreshContextLabel()
+    {
+        const int t = juce::jlimit (0, kNumTracks - 1, selectedTrack);
+        const auto& sel = trackUi[(size_t) t];
+        contextLabel.setText ("Editing Track " + juce::String (t + 1)
+                                  + " - Source: " + currentSourceTag
+                                  + " (all tracks) - State: " + stateTextFor (sel),
+                              juce::dontSendNotification);
+
+        // Compact-mode clear affordance follows the selected track.
+        const bool has = sel.hasLoop || sel.state == 1 || sel.state == 3;
+        clearButton.setButtonText ("Clear Track " + juce::String (t + 1));
+        clearButton.setEnabled (has);
+        clearButton.setColour (juce::TextButton::buttonColourId,
+                               has ? Theme::warningRed() : juce::Colour (0xFF1A2E2E));
+
+        helpLabel.setText (maxView
+            ? "Touch help: Select a track header. REC records from its Source. Hold CLR to clear that track. Clear All clears everything."
+            : "Track " + juce::String (t + 1) + " selected - Clear clears Track " + juce::String (t + 1) + ".",
+            juce::dontSendNotification);
     }
 
     void updateUndoButton()
@@ -1293,9 +1710,18 @@ private:
     juce::TextButton countInButton  { "Cnt" };
     juce::ComboBox   lenCombo;
 
+    juce::Label      looperMidiBadge;
+    juce::ComboBox   looperMidiChannelCombo;
+    juce::Label      looperMidiMapLabel;
+    juce::TextButton midiMapButton { "MIDI Map" };
+    juce::Label      knobHubModeLabel;
+
     juce::TextButton metronomeButton { "Metro" };
     juce::Slider     metronomeVolumeSlider;
     juce::Label      metronomeVolumeValue;
+    juce::TextButton tapTempoButton { "Tap" };
+    juce::TextButton bpmMinusButton { "-" };
+    juce::TextButton bpmPlusButton  { "+" };
     juce::TextButton monitorButton { "Monitor" };
     juce::ComboBox   monitorOutCombo;
     juce::Label      monitorVolumeLabel;
@@ -1332,6 +1758,7 @@ private:
     double           progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };
     bool             maxView = false;
+    bool             knobHubLooperMode = false;
     int              selectedTrack = 0;
     int              activeTrack = 0;
     std::array<LooperTrackUi, kNumTracks> trackUi {};
@@ -1348,6 +1775,14 @@ private:
     std::array<juce::Slider, kNumTracks> trackVolSliders;
     std::array<juce::Slider, kNumTracks> trackFeedbackSliders;
     std::array<juce::Label, kNumTracks> trackInfoLabels;
+    std::array<juce::Label, kNumTracks> trackSrcLabels;
+    std::array<HoldButton, kNumTracks> trackClrButtons;
+    HoldButton clearAllButton;
+
+    juce::Label contextLabel;
+    juce::Label helpLabel;
+    juce::String currentSourceTag = "Input + Sampler";
+    juce::String currentResolvedInput = "--";
 
     LoopTrackWaveform waveform;
     juce::Label waveformLabel;

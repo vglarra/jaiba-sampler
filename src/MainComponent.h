@@ -471,6 +471,8 @@ private:
     void looperDeleteRequested(int kind, int index) override;
     void updateLooperUi();
     void applyLooperTempo(double bpm);
+    void confirmTapTempo();
+    double computeTapTempoBpm() const noexcept;
 
     // New multi-track UI callbacks (SampleCard::Listener overrides).
     void looperTrackSelected(int track) override;
@@ -491,7 +493,11 @@ private:
     void looperTrackReverseChanged(int track, bool reverse) override;
     void looperTrackDoubleRequested(int track) override;
     void looperTrackHalfRequested(int track) override;
-    void looperMidiChannelChanged(int channel);
+    void looperClearTrackRequested(int track) override;
+    void looperClearAllRequested() override;
+    void looperTapTempoRequested() override;
+    void looperBpmNudgeRequested(int delta) override;
+    void looperMidiChannelChanged(int channel) override;
     void looperKnobModeChanged(bool looperMode);
     void handleLooperMidiMessage(const juce::MidiMessage& message);
 
@@ -876,6 +882,17 @@ private:
 
     LooperTimer looperTimer;
 
+    // Tap Tempo confirmation — commits the tapped BPM after ~2 s with no taps.
+    class TapTempoTimer : public juce::Timer
+    {
+    public:
+        explicit TapTempoTimer (MainComponent& o) : owner (o) {}
+        void timerCallback() override { owner.confirmTapTempo(); }
+    private:
+        MainComponent& owner;
+    };
+    TapTempoTimer tapTempoTimer { *this };
+
     //==============================================================================
     // MNFreeze — MIDI Note Freeze: per-pad tracking so any pad's freeze keeps
     // working independently of which pad is currently selected in the UI.
@@ -1126,6 +1143,10 @@ private:
     int   looperLoadingBank = -1;
     int   looperMidiChannel = kLooperMidiDefaultChannel;
     int   looperQuantizeModePref = 1;
+
+    // Tap Tempo — fixed ring of the last 5 tap timestamps (ms).
+    std::array<juce::int64, 5> tapTempoTimes {};
+    int tapTempoCount = 0;
     bool  knobHubLooperMode = false;
     bool  looperPeaksDirtyAll = true;
     bool  looperTempSavePending = false;

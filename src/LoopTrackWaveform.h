@@ -60,9 +60,16 @@ public:
 
         if (! hasPeaks)
         {
+            // Empty placeholder: dashed center line + hint.
+            g.setColour (Theme::antiFlashWhite().withAlpha (0.35f));
+            const float dash[2] = { 6.0f, 4.0f };
+            g.drawDashedLine (juce::Line<float> (plot.getX(), plot.getCentreY(),
+                                                 plot.getRight(), plot.getCentreY()),
+                              dash, 2, 1.0f);
             g.setColour (Theme::antiFlashWhite().withAlpha (0.55f));
             g.setFont (juce::Font (juce::FontOptions (12.0f)));
-            g.drawText ("No loop",
+            g.drawText ("Track " + juce::String (trackIndex + 1)
+                            + " waveform (empty - record to see peaks)",
                         (int) plot.getX(), (int) plot.getY(),
                         (int) plot.getWidth(), (int) plot.getHeight(),
                         juce::Justification::centred, false);

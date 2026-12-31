@@ -1006,6 +1006,8 @@ MainComponent::MainComponent()
         lp->setQuantizeMode (looperQuantizeModePref);
         lp->setQuantizeEnabled (looperEngine.getQuantizeMode() != LooperEngine::QuantizeMode::Off);
         lp->setCountInEnabled (looperEngine.isCountInEnabled());
+        lp->setLooperMidiChannel (looperMidiChannel);
+        lp->setKnobHubLooperMode (knobHubLooperMode);
     }
     looperEngine.setTempo (recBpmAtomic.load (std::memory_order_relaxed), 4);
     
@@ -8468,6 +8470,105 @@ void MainComponent::looperClearRequested()
     looperTempSavePending = true;
 }
 
+void MainComponent::looperClearTrackRequested (int track)
+{
+    looperSelectedTrack = juce::jlimit (0, juce::jmax (0, looperEngine.getNumTracks() - 1),
+                                        track);
+    looperClearRequested();
+}
+
+void MainComponent::looperClearAllRequested()
+{
+    looperOverdubActive = false;
+    looperOverdubFinalizePending = false;
+    looperStopAfterOverdubFinalize = false;
+    looperPendingLoadBank = -1;
+    ++looperTempSaveToken;
+
+    for (int t = 0; t < looperEngine.getNumTracks(); ++t)
+    {
+        looperEngine.clearLoop (t);
+        looperTrackBpm[(size_t) t] = 0.0;
+        looperPeaksDirty[(size_t) t] = true;
+    }
+    ++looperAnalysisToken;
+    looperAnalysisPending = false;
+    looperTempSavePending = true;
+
+    sampleCard.showTrimToast ("All tracks cleared", false);
+}
+
+void MainComponent::looperTapTempoRequested()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (tapTempoCount > 0
+        && (now - tapTempoTimes[(size_t) ((tapTempoCount - 1) % 5)]) > 3000)
+        tapTempoCount = 0;
+
+    tapTempoTimes[(size_t) (tapTempoCount % 5)] = now;
+    ++tapTempoCount;
+
+    const double bpm = computeTapTempoBpm();
+    if (auto* lp = sampleCard.getLooperControlPanel())
+    {
+        lp->setTapTempoReadout (bpm);
+        lp->setBpmReadout (bpm);
+    }
+
+    if (bpm > 0.0 && tapTempoCount >= 3)
+        confirmTapTempo();
+    else
+        tapTempoTimer.startTimer (2000);
+}
+
+void MainComponent::confirmTapTempo()
+{
+    tapTempoTimer.stopTimer();
+    const double bpm = computeTapTempoBpm();
+    if (bpm <= 0.0)
+        return;
+
+    tapTempoCount = 0;
+    applyLooperTempo (bpm);
+    sampleCard.showTrimToast ("Tempo set to "
+                                  + juce::String (recBpmAtomic.load (std::memory_order_relaxed), 1)
+                                  + " BPM", false);
+    updateLooperUi();
+}
+
+double MainComponent::computeTapTempoBpm() const noexcept
+{
+    if (tapTempoCount < 2)
+        return 0.0;
+    const int n = juce::jmin (tapTempoCount, 5);
+    const int intervals = n - 1;
+    juce::int64 sum = 0;
+    for (int i = 0; i < intervals; ++i)
+    {
+        const int a = (tapTempoCount - n + i) % 5;
+        const int b = (tapTempoCount - n + i + 1) % 5;
+        sum += tapTempoTimes[(size_t) b] - tapTempoTimes[(size_t) a];
+    }
+    if (sum <= 0)
+        return 0.0;
+    const double avgMs = (double) sum / (double) intervals;
+    return juce::jlimit (40.0, 240.0, 60000.0 / avgMs);
+}
+
+void MainComponent::looperBpmNudgeRequested (int delta)
+{
+    if (delta == 0)
+        return;
+    const double current = recBpmAtomic.load (std::memory_order_relaxed);
+    const double bpm = juce::jlimit (40.0, 240.0, current + (double) delta);
+    if (std::abs (bpm - current) > 1e-6)
+    {
+        applyLooperTempo (bpm);
+        sampleCard.showTrimToast ("Tempo set to " + juce::String (bpm, 1) + " BPM", false);
+    }
+    updateLooperUi();
+}
+
 void MainComponent::looperVolumeChanged (float volume)
 {
     looperVolume = juce::jlimit (0.0f, 1.0f, volume);
@@ -9213,13 +9314,15 @@ void MainComponent::updateLooperUi()
                                && ! looperEngine.isReplacementPending (selected);
     sampleCard.setLooperUndoAvailable (undoAvailable);
 
-    // Mirror master volume and quantize/count-in config into the panel.
+    // Mirror master volume, quantize/count-in and Looper MIDI config into the panel.
     if (auto* lp = sampleCard.getLooperControlPanel())
     {
         lp->setVolume (looperVolume);
         lp->setQuantizeMode (looperQuantizeModePref);
         lp->setQuantizeEnabled (looperEngine.getQuantizeMode() != LooperEngine::QuantizeMode::Off);
         lp->setCountInEnabled (looperEngine.isCountInEnabled());
+        lp->setLooperMidiChannel (looperMidiChannel);
+        lp->setKnobHubLooperMode (knobHubLooperMode);
     }
 }
 
@@ -9425,6 +9528,28 @@ void MainComponent::looperMidiChannelChanged (int channel)
     looperMidiChannel = juce::jlimit (1, 16, channel);
     if (configManager != nullptr)
         configManager->saveLooperMidiChannel (looperMidiChannel);
+
+    // Warn when the chosen Looper channel collides with a pad assignment.  Omni
+    // (0) pads are always a collision; learn still wins over looper routing.
+    bool collision = false;
+    for (int i = 0; i < PadManager::kMaxPads && ! collision; ++i)
+    {
+        const int ch = padManager.padSettings[i].midiChannel;
+        if (ch == looperMidiChannel || ch == 0)
+            collision = true;
+    }
+    for (int g = 0; g < PadManager::kNumGlobalPads && ! collision; ++g)
+    {
+        const int ch = padManager.globalSettings[g].midiChannel;
+        if (ch == looperMidiChannel || ch == 0)
+            collision = true;
+    }
+    if (collision)
+        sampleCard.showTrimToast ("Looper CH " + juce::String (looperMidiChannel)
+                                      + " is used by a pad (or omni) - pad Learn still wins",
+                                  true);
+
+    updateLooperUi();
 }
 
 void MainComponent::looperKnobModeChanged (bool looperMode)
@@ -9432,6 +9557,7 @@ void MainComponent::looperKnobModeChanged (bool looperMode)
     knobHubLooperMode = looperMode;
     if (configManager != nullptr)
         configManager->saveLooperKnobMode (knobHubLooperMode);
+    updateLooperUi();
 }
 
 void MainComponent::handleLooperMidiMessage (const juce::MidiMessage& message)
@@ -12816,12 +12942,24 @@ void MainComponent::handleKnobControlChange(int cc, int value)
                                             self->looperSelectedTrack);
             switch (cc)
             {
+                case 20:  // pitch MSB (same as Pad Mode)
+                    self->pitch14Msb_.store (value, std::memory_order_relaxed);
+                    break;
+                case 52:  // pitch LSB -> 14-bit pitch (same as Pad Mode)
+                {
+                    const int msb = self->pitch14Msb_.load (std::memory_order_relaxed);
+                    self->applyKnobPitch14 ((msb << 7) | value);
+                    break;
+                }
                 case 22:  // selected track volume
                     self->looperEngine.setVolume (track, value / 127.0f);
                     self->looperTrackVolumeChanged (track, value / 127.0f);
                     break;
                 case 23:  // selected track feedback
                     self->looperFeedbackChanged (value / 127.0f);
+                    break;
+                case 24:  // master loop volume
+                    self->looperVolumeChanged (value / 127.0f);
                     break;
                 case 25:  // shared metronome volume
                     self->metronomeVolumeChanged (value / 127.0f);

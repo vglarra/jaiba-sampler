@@ -1881,6 +1881,26 @@ juce::TextButton::ConnectedOnRight);
         {
             listeners.call([track](Listener& l) { l.looperTrackHalfRequested(track); });
         };
+        looperContent->onLooperMidiChannelChanged = [this] (int channel)
+        {
+            listeners.call([channel](Listener& l) { l.looperMidiChannelChanged(channel); });
+        };
+        looperContent->onClearTrack = [this] (int track)
+        {
+            listeners.call([track](Listener& l) { l.looperClearTrackRequested(track); });
+        };
+        looperContent->onClearAll = [this]
+        {
+            listeners.call([](Listener& l) { l.looperClearAllRequested(); });
+        };
+        looperContent->onTapTempo = [this]
+        {
+            listeners.call([](Listener& l) { l.looperTapTempoRequested(); });
+        };
+        looperContent->onBpmNudge = [this] (int delta)
+        {
+            listeners.call([delta](Listener& l) { l.looperBpmNudgeRequested(delta); });
+        };
         // Metronome controls on the Loop tab drive the same global metronome
         // as the Rec and Seq tabs.
         looperContent->onMetronomeToggled = [this] (bool on)
@@ -3851,6 +3871,11 @@ juce::TextButton::ConnectedOnRight);
         virtual void looperTrackReverseChanged(int track, bool reverse) = 0;
         virtual void looperTrackDoubleRequested(int track) = 0;
         virtual void looperTrackHalfRequested(int track) = 0;
+        virtual void looperClearTrackRequested(int track) = 0;
+        virtual void looperClearAllRequested() = 0;
+        virtual void looperTapTempoRequested() = 0;
+        virtual void looperBpmNudgeRequested(int delta) = 0;
+        virtual void looperMidiChannelChanged(int channel) = 0;
     };
     
     void addListener(Listener* listener)
