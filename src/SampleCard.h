@@ -2528,7 +2528,7 @@ juce::TextButton::ConnectedOnRight);
         // Set duration so markers and knobs render at the correct scale.
         if (knownSamples > 0 && knownSR > 0.0)
             setDuration((double)knownSamples / knownSR);
-        sampleNameLabel.setText(file.getFileName(), juce::dontSendNotification);
+        sampleNameLabel.setText(makeSampleDisplayName(file), juce::dontSendNotification);
     }
 
     // Show "Loading..." in the waveform area immediately on button press — before
@@ -3674,6 +3674,10 @@ juce::TextButton::ConnectedOnRight);
 
         if (audioFile.existsAsFile())
         {
+            // Keep the lower-left footer in sync with the loaded file:
+            // "filename · parent folder name".
+            sampleNameLabel.setText(makeSampleDisplayName(audioFile), juce::dontSendNotification);
+
             // If sample metadata was already read on the background thread, use it directly —
             // avoids calling createReaderFor() on the message thread (blocks ~7s for MP3).
             const bool haveMetadata = (knownTotalSamples > 0 && knownSampleRate > 0.0);
@@ -7586,6 +7590,18 @@ public:
     }
 
 private:
+    // Lower-left footer sample label: file name plus the name of the folder
+    // the sample belongs to (immediate parent only — never the full path).
+    static juce::String makeSampleDisplayName (const juce::File& file)
+    {
+        const auto fileName = file.getFileName();
+        if (fileName.isEmpty())
+            return {};
+        const auto folderName = file.getParentDirectory().getFileName();
+        return folderName.isEmpty() ? fileName
+                                    : fileName + "  \u00B7  " + folderName;
+    }
+
     static juce::Path makeHexOverlayPath (juce::Rectangle<float> b)
     {
         const float cut = juce::jmin (16.0f, juce::jmin (b.getWidth(), b.getHeight()) * 0.08f);
